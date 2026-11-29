@@ -54,8 +54,9 @@ export function renderNoteWindow(root, store, id, isNew) {
     if (closing) return;
     closing = true;
     ed.save.flush();
+    ed.history.flush(); // 지운 내용 기록을 먼저 남김 (끊겨도 다음에 열 때 이어서 기록)
     if (isEmptyHtml(ed.currentHtml())) store.remove(id); // 빈 메모는 닫을 때 자동 삭제
-    setTimeout(() => desktop.closeWindow(), 80);
+    setTimeout(() => desktop.closeWindow(), 300);
   }
 
   if (isNew) {

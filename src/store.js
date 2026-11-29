@@ -71,7 +71,11 @@ export class LocalStore {
     while (list.length && sizeOf(list) > LOCAL_DELETION_CAP) list.pop(); // 한도를 넘으면 가장 오래된 것부터
     try { localStorage.setItem(LOCAL_KEY + '.deletions', JSON.stringify(list)); } catch {}
   }
-  async addDeletion(rec) { this.writeDeletions([{ id: newId(), ...rec }, ...this.readDeletions()]); }
+  async addDeletion(rec, id = newId()) {
+    const list = this.readDeletions();
+    if (list.some((r) => r.id === id)) return; // 이미 저장됨 (재시도)
+    this.writeDeletions([{ id, ...rec }, ...list]);
+  }
   async listDeletions(noteId) { return this.readDeletions().filter((r) => r.noteId === noteId); }
 
   async trash(id) { this.mark(id, { deletedAt: Date.now() }); }
@@ -159,15 +163,24 @@ export class CloudStore {
     await this.fs.setDoc(this.usageDoc, { deletionBytes: this.fs.increment(-bytes) }, { merge: true });
     if (this.usage != null) this.usage -= bytes;
   }
-  async addDeletion(rec) {
-    const { addDoc, setDoc, increment, getDoc } = this.fs;
+  // id 를 정해서 저장 → 같은 기록을 다시 보내도 하나만 남음 (창이 닫혀 끊긴 기록을 다음에 다시 보낼 때)
+  addDeletion(rec, id) {
+    const { doc, setDoc, increment } = this.fs;
     const bytes = sizeOf(rec) + 200; // 저장 공간 추정 (색인 포함 대략)
-    addDoc(this.deletions, { ...rec, bytes }).catch(console.error);
-    setDoc(this.usageDoc, { deletionBytes: increment(bytes) }, { merge: true }).catch(() => {});
+    const ref = id ? doc(this.deletions, id) : doc(this.deletions);
+    const write = setDoc(ref, { ...rec, bytes });
+    if (!this.counted?.has(ref.id)) {
+      (this.counted ??= new Set()).add(ref.id);
+      setDoc(this.usageDoc, { deletionBytes: increment(bytes) }, { merge: true }).catch(() => {});
+      this.checkUsage(bytes).catch(() => {});
+    }
+    return write;
+  }
+  async checkUsage(bytes) {
     if (this.usage == null) {
-      try { this.usage = (await getDoc(this.usageDoc)).data()?.deletionBytes ?? bytes; } catch { return; }
+      try { this.usage = (await this.fs.getDoc(this.usageDoc)).data()?.deletionBytes ?? bytes; } catch { return; }
     } else this.usage += bytes;
-    if (this.usage > DELETION_CAP_BYTES) this.trimOldest().catch(() => {});
+    if (this.usage > DELETION_CAP_BYTES) await this.trimOldest();
   }
   async trimOldest() {
     const { query, orderBy, limit, getDocs } = this.fs;

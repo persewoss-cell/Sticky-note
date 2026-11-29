@@ -276,9 +276,10 @@ export class Editor {
 
   /* ───────── 원격 변경 반영 ───────── */
   setNote(note) {
+    this.history.recover(); // 지난번 창이 닫히며 끊긴 '지운 내용' 기록을 마저 처리
     const html = sanitize(note.html);
     ensureFontsIn(html);
-    if (html === this.lastSaved || html === this.currentHtml()) { this.lastSaved = html; return; }
+    if (html === this.lastSaved || html === this.currentHtml()) { this.lastSaved = html; this.history.loaded(this.lastSaved); return; }
     if (this.lastSaved !== null && this.currentHtml() !== this.lastSaved) return; // 저장 대기 중인 로컬 편집 우선
     const focused = document.activeElement === this.body;
     const caret = focused ? getOffsets(this.body) : null;
@@ -286,6 +287,7 @@ export class Editor {
     this.body.innerHTML = html;
     this.lastSaved = this.currentHtml(); // 브라우저가 정규화한 형태로 기억
     this.history.remoteUpdate(this.lastSaved); // 다른 기기의 변경은 이 기기의 '지운 내용'으로 치지 않음
+    this.history.loaded(this.lastSaved);
     if (caret) setOffsets(this.body, caret);
     this.updateEmpty();
     this.hangSoon();

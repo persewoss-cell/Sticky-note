@@ -15,8 +15,51 @@ export class DeletionLog {
     Object.assign(this, { store, id, getHtml });
     this.base = null;     // 비교 기준 (편집 시작 전 / 마지막 기록 시점의 내용)
     this.lastEditAt = 0;
+    this.baseSaved = false;
   }
   canRecord() { return typeof this.store.addDeletion === 'function'; }
+
+  /* 기록이 창 닫힘·새로고침으로 끊겨도 잃지 않도록, 기록 전 상태를 이 기기에 먼저 저장해 둠
+     { base: 아직 비교 안 한 기준 내용, recs: [{ id, rec }] 서버에 아직 확실히 안 들어간 기록 } */
+  get key() { return 'sticky.delpending.' + this.id; }
+  loadPending() { try { return JSON.parse(localStorage.getItem(this.key)) || {}; } catch { return {}; } }
+  savePending(p) {
+    try {
+      if (p.base == null && !p.recs?.length) localStorage.removeItem(this.key);
+      else localStorage.setItem(this.key, JSON.stringify(p));
+    } catch {}
+  }
+  send(id, rec) {
+    // 같은 id 로 다시 보내도 하나만 남음 → 재시도해도 중복 없음
+    Promise.resolve(this.store.addDeletion(rec, id)).then(() => {
+      const p = this.loadPending();
+      p.recs = (p.recs || []).filter((r) => r.id !== id);
+      this.savePending(p);
+    }).catch(() => {});
+  }
+
+  // 메모를 처음 불러왔을 때: 지난번에 끊긴 기록을 마저 처리
+  recover() {
+    if (this.recovered || !this.canRecord()) return;
+    this.recovered = true;
+    const p = this.loadPending();
+    (p.recs || []).forEach((r) => this.send(r.id, r.rec));
+    this.pendingBase = p.base ?? null; // 지난번 편집 후 기록 전에 창이 닫혔음 → 내용이 화면에 다 올라온 뒤 비교
+  }
+  // 메모 내용이 화면에 처음 올라온 뒤 (loadedHtml = 그때의 내용)
+  loaded(loadedHtml) {
+    if (this.pendingBase == null) return;
+    const before = this.pendingBase;
+    this.pendingBase = null;
+    let items = [];
+    try { items = findDeletions(before, loadedHtml, 1); } catch (e) { console.error(e); }
+    const p = this.loadPending();
+    if (p.base === before) delete p.base;
+    let sent = null;
+    if (items.length) { sent = { id: newRecId(), rec: { noteId: this.id, savedAt: Date.now(), items } }; p.recs = [...(p.recs || []), sent]; }
+    this.savePending(p);
+    if (sent) this.send(sent.id, sent.rec);
+  }
 
   // 저장될 때마다 호출 (prev = 고치기 전 내용)
   noteEdit(prevHtml) {
@@ -25,6 +68,11 @@ export class DeletionLog {
     if (this.base == null || now - this.lastEditAt > SESSION_GAP) {
       if (this.base != null) this.check(); // 오래 쉬었으면 앞부분 먼저 정리
       this.base = prevHtml ?? '';
+      this.baseSaved = false;
+    }
+    if (!this.baseSaved) { // 기록 전 상태를 기기에 저장
+      const p = this.loadPending(); p.base = this.base; this.savePending(p);
+      this.baseSaved = true;
     }
     this.lastEditAt = now;
     clearTimeout(this.timer);
@@ -36,10 +84,18 @@ export class DeletionLog {
     if (this.base == null) return;
     const now = this.getHtml();
     let items = [];
-    try { items = findDeletions(this.base, now); } catch (e) { console.error(e); }
+    try { items = findDeletions(this.base, now, 1); } catch (e) { console.error(e); } // 한 글자라도 지우면 기록
     this.base = now; // 이후로는 지금 내용이 기준
-    if (!items.length) return;
-    this.store.addDeletion({ noteId: this.id, savedAt: Date.now(), items });
+    this.baseSaved = false;
+    const p = this.loadPending();
+    delete p.base;
+    let sent = null;
+    if (items.length) {
+      sent = { id: newRecId(), rec: { noteId: this.id, savedAt: Date.now(), items } };
+      p.recs = [...(p.recs || []), sent];
+    }
+    this.savePending(p); // 보내기 전에 먼저 기기에 저장
+    if (sent) this.send(sent.id, sent.rec);
   }
 
   flush() { this.check(); }
@@ -50,6 +106,7 @@ export class DeletionLog {
   // 2) 바뀐 뒤: 비교 기준을 새 내용으로
   remoteUpdate(newHtml) { if (this.base != null) this.base = newHtml; }
 }
+const newRecId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
 
 /* ───────── 기록 보기 ───────── */
 function when(ms) {
@@ -138,7 +195,7 @@ export function openHistory({ store, id, log, editor }) {
     all = dedupe(records.flatMap((r) => r.items.map((it) => ({ it, savedAt: r.savedAt }))));
     box.replaceChildren(
       h('div', { class: 'search-row open history-search' }, search, h('span', { class: 'search-icon', html: I.search })),
-      h('p', { class: 'muted small history-info' }, '예전에 써 둔 내용 중 3글자 이상 지운 것을 빨간색으로 보여줍니다. 기간 제한 없이 보관돼요.'),
+      h('p', { class: 'muted small history-info' }, '예전에 써 둔 내용 중 지운 것을 빨간색으로 보여줍니다. 기간 제한 없이 보관돼요.'),
       listBox);
     draw();
     if (matchMedia('(pointer: fine)').matches) search.focus();
