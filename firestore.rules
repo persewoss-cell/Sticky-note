@@ -17,7 +17,12 @@ service cloud.firestore {
       allow create: if isOwner(uid) && request.resource.data.noteId is string;
     }
 
-    // 사용량 기록 (지운 내용 기록이 차지하는 크기)
+    // 백업 (메모마다 최신·직전·줄어들기 전): 본인만
+    match /users/{uid}/backups/{id} {
+      allow read, write: if isOwner(uid);
+    }
+
+    // 사용량·마지막 백업 시각
     match /users/{uid}/meta/{doc} {
       allow read, write: if isOwner(uid);
     }

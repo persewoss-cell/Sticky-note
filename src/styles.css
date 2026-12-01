@@ -370,3 +370,11 @@ body.is-desktop { overflow: hidden; }
 .is-desktop .format-bar .size-step { width: 13px; }
 .is-desktop .format-bar .size-step svg { width: 10px; height: 10px; }
 .is-desktop .format-bar .size-unit { font-size: 9px; padding-right: 3px; }
+
+/* ── 백업 ── */
+.backup-box { display: flex; flex-direction: column; gap: 6px; padding-bottom: 6px; }
+.backup-btns { display: flex; gap: 6px; flex-wrap: wrap; }
+.backup-btns .btn { flex: 1; min-width: 120px; padding: 8px 10px; font-size: 13.5px; }
+.backup-slot { border-top: 1px dashed var(--line); padding-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+.backup-preview { max-height: 140px; overflow: hidden; color: var(--text); }
+.backup-preview img { max-width: 100%; max-height: 80px; }

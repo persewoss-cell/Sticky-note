@@ -84,6 +84,7 @@ export class LocalStore {
     const map = this.read();
     if (map[id]) { map[id] = { ...map[id], ...patch }; this.write(map); }
   }
+  async getAllNotes(includeTrash = false) { return this.all().filter((n) => includeTrash || !n.deletedAt); }
   count() { return Object.keys(this.read()).length; }
   all() { return Object.entries(this.read()).map(([id, n]) => ({ id, ...n })); }
   clear() { this.write({}); }
@@ -141,10 +142,32 @@ export class CloudStore {
   }
   async remove(id) {
     this.fs.deleteDoc(this.fs.doc(this.col, id)).catch(console.error);
+    this.removeBackups(id); // 영구 삭제하면 백업도 삭제
     // 영구 삭제하면 그 메모의 지운 내용 기록도 함께 삭제
     const { query, where, getDocs } = this.fs;
     getDocs(query(this.deletions, where('noteId', '==', id))).then((snap) => this.purgeDeletions(snap.docs)).catch(() => {});
   }
+  /* 백업: users/{uid}/backups/{메모id~latest|prev|guard}, 마지막 백업: users/{uid}/meta/backup */
+  async getAllNotes(includeTrash = false) {
+    const snap = await this.fs.getDocs(this.col);
+    return snap.docs.map((d) => ({ id: d.id, ...d.data() })).filter((n) => includeTrash || !n.deletedAt);
+  }
+  get backups() { return this.fs.collection(this.col.parent, 'backups'); }
+  async listBackups() {
+    const snap = await this.fs.getDocs(this.backups);
+    return snap.docs.map((d) => d.data());
+  }
+  putBackup(noteId, slot, data) {
+    const { id, ...rest } = data; // 메모 id 는 noteId 로 저장
+    void id;
+    return this.fs.setDoc(this.fs.doc(this.backups, noteId + '~' + slot), { ...rest, noteId, slot });
+  }
+  async getBackupMeta() { return (await this.fs.getDoc(this.fs.doc(this.col.parent, 'meta', 'backup'))).data() || null; }
+  setBackupMeta(m) { return this.fs.setDoc(this.fs.doc(this.col.parent, 'meta', 'backup'), m, { merge: true }); }
+  removeBackups(noteId) {
+    ['latest', 'prev', 'guard'].forEach((slot) => this.fs.deleteDoc(this.fs.doc(this.backups, noteId + '~' + slot)).catch(() => {}));
+  }
+
   /* 지운 내용 기록: users/{uid}/deletions/{id} = { noteId, savedAt, items, bytes }
      사용량: users/{uid}/meta/usage = { deletionBytes } */
   get deletions() { return this.fs.collection(this.col.parent, 'deletions'); }
