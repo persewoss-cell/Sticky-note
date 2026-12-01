@@ -8,7 +8,7 @@ import { showMenu, closeMenu } from './ui.js';
 import { FONT_GROUPS, FONTS, ensureFont, previewFont, ensureFontsIn, fontStack } from './fonts.js';
 import { DeletionLog } from './history.js';
 import { applyHanging, markerOf } from './indent.js';
-import { wrapInlineRuns, splitAtBreaks, leafBlocks, normalizeAll, blockText } from './lines.js';
+import { wrapInlineRuns, splitAtBreaks, leafBlocks, normalizeAll, blockText, findDeletions } from './lines.js';
 
 export const TEXT_COLORS = [
   { name: '기본', value: null }, { name: '빨강', value: '#e03131' }, { name: '주황', value: '#e8590c' },
@@ -279,11 +279,12 @@ export class Editor {
     this.history.recover(); // 지난번 창이 닫히며 끊긴 '지운 내용' 기록을 마저 처리
     const html = sanitize(note.html);
     ensureFontsIn(html);
-    if (html === this.lastSaved || html === this.currentHtml()) { this.lastSaved = html; this.history.loaded(this.lastSaved); return; }
-    if (this.lastSaved !== null && this.currentHtml() !== this.lastSaved) return; // 저장 대기 중인 로컬 편집 우선
+    if (html === this.lastSaved || html === this.currentHtml()) { this.lastSaved = html; this.remoteHtml = null; this.history.loaded(this.lastSaved); return; }
+    if (this.lastSaved !== null && this.currentHtml() !== this.lastSaved) { this.remoteHtml = html; return; } // 저장 대기 중인 로컬 편집 우선 (다른 기기 내용은 기억해 둠)
     const focused = document.activeElement === this.body;
     const caret = focused ? getOffsets(this.body) : null;
     this.history.beforeRemote();
+    this.remoteHtml = null;
     this.body.innerHTML = html;
     this.lastSaved = this.currentHtml(); // 브라우저가 정규화한 형태로 기억
     this.history.remoteUpdate(this.lastSaved); // 다른 기기의 변경은 이 기기의 '지운 내용'으로 치지 않음
@@ -353,10 +354,24 @@ export class Editor {
     if (html === this.lastSaved) return;
     if (html.length > 850_000) { toast('메모가 너무 큽니다. 사진을 줄여주세요.'); return; }
     const prev = this.lastSaved;
+    this.protectRemote(html);
     this.lastSaved = html;
     this.history.noteEdit(prev);
     this.store.update(this.id, { html, text: htmlToText(html) });
   }
+  // 이 화면이 저장하면 다른 기기에서 새로 바뀐 내용을 덮어쓰게 되는 경우: 덮어써질 내용을 '지운 내용'에 먼저 보관
+  protectRemote(html) {
+    const remote = this.remoteHtml;
+    this.remoteHtml = null;
+    if (remote == null || remote === this.lastSaved || remote === html || !this.store.addDeletion) return;
+    try {
+      const lost = findDeletions(remote, html, 1);
+      if (!lost.length) return;
+      this.store.addDeletion({ noteId: this.id, savedAt: Date.now(), items: lost, conflict: true }, 'conflict-' + Date.now().toString(36));
+      toast('다른 기기에서 바뀐 내용과 겹쳐서, 덮어써진 내용을 \'지운 내용\'에 보관했습니다', 4000);
+    } catch (e) { console.error(e); }
+  }
+
   changed() { this.updateEmpty(); this.save(); this.hangSoon(); }
 
   onInput(e) {

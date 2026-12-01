@@ -65,6 +65,8 @@ export class LocalStore {
     this.write(map);
     this.writeDeletions(this.readDeletions().filter((r) => r.noteId !== id));
   }
+  // 빈 메모 정리용: 메모만 치우고 기록·백업은 남김
+  async discard(id) { const map = this.read(); delete map[id]; this.write(map); }
   /* 지운 내용 기록 (이 기기에만) — 오래된 것이 뒤쪽 */
   readDeletions() { try { return JSON.parse(localStorage.getItem(LOCAL_KEY + '.deletions')) || []; } catch { return []; } }
   writeDeletions(list) {
@@ -140,6 +142,9 @@ export class CloudStore {
     this.fs.updateDoc(this.fs.doc(this.col, id), { ...patch, updatedAt: patch.updatedAt ?? Date.now() })
       .catch((e) => { if (e.code !== 'not-found') console.error(e); });
   }
+  // 빈 메모 정리용: 메모만 치우고 지운 내용 기록·백업은 남김 (만에 하나 잘못 지워져도 되살릴 수 있게)
+  async discard(id) { this.fs.deleteDoc(this.fs.doc(this.col, id)).catch(console.error); }
+  // 사용자가 '영구 삭제'·'휴지통 비우기' 했을 때만
   async remove(id) {
     this.fs.deleteDoc(this.fs.doc(this.col, id)).catch(console.error);
     this.removeBackups(id); // 영구 삭제하면 백업도 삭제

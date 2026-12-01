@@ -131,3 +131,13 @@ export function toast(msg, ms = 2200) {
   requestAnimationFrame(() => t.classList.add('show'));
   setTimeout(() => { t.classList.remove('show'); setTimeout(() => t.remove(), 300); }, ms);
 }
+
+/** 빈 메모 자동 정리 — 저장된 메모와 화면 둘 다 비어 있을 때만.
+ *  (내용을 아직 불러오지 못해 화면만 빈 경우 절대 지우지 않음)
+ *  만든 지 하루 안 된 빈 메모는 치우고, 그보다 오래된 메모는 휴지통으로 (기록·백업은 그대로) */
+export function cleanupEmptyNote(store, note, currentHtml) {
+  if (!note || note.deletedAt) return;
+  if (!isEmptyHtml(note.html) || !isEmptyHtml(currentHtml)) return;
+  if (Date.now() - (note.createdAt || 0) < 24 * 3600e3) (store.discard || store.trash).call(store, note.id);
+  else store.trash(note.id);
+}

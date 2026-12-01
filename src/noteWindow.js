@@ -1,5 +1,5 @@
 // Windows 앱의 메모 한 장짜리 창 (Windows 스티커 메모처럼 바탕화면에 띄워두는 창)
-import { h, applyNoteColor, settings, isEmptyHtml, htmlToText } from './util.js';
+import { h, applyNoteColor, settings, htmlToText, cleanupEmptyNote } from './util.js';
 import { I } from './icons.js';
 import { Editor } from './editor.js';
 import { showMenu, confirmDialog } from './ui.js';
@@ -55,7 +55,7 @@ export function renderNoteWindow(root, store, id, isNew) {
     closing = true;
     ed.save.flush();
     ed.history.flush(); // 지운 내용 기록을 먼저 남김 (끊겨도 다음에 열 때 이어서 기록)
-    if (isEmptyHtml(ed.currentHtml())) store.remove(id); // 빈 메모는 닫을 때 자동 삭제
+    cleanupEmptyNote(store, note, ed.currentHtml()); // 정말 빈 메모만 정리 (불러오기 전이면 아무것도 안 함)
     setTimeout(() => desktop.closeWindow(), 300);
   }
 

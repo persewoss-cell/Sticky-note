@@ -1,6 +1,6 @@
 import './styles.css';
 import { LocalStore, CloudStore, cloudConfigured, initFirebase, newId } from './store.js';
-import { h, sanitize, formatTime, applyNoteColor, applyTheme, settings, isEmptyHtml, toast } from './util.js';
+import { h, sanitize, formatTime, applyNoteColor, applyTheme, settings, toast, cleanupEmptyNote } from './util.js';
 import { I } from './icons.js';
 import { Editor } from './editor.js';
 import { showMenu, confirmDialog, sheet, closeMenu } from './ui.js';
@@ -328,7 +328,7 @@ function renderList(store, session) {
       close(skipHistory) {
         ed.destroy();
         const n = notes.find((x) => x.id === id);
-        if (n && isEmptyHtml(ed.currentHtml())) store.remove(id); // 빈 메모는 자동 삭제
+        cleanupEmptyNote(store, n, ed.currentHtml()); // 정말 빈 메모만 정리
         screen.remove(); document.body.classList.remove('editing');
         editor = null;
         if (!skipHistory && history.state?.editor) history.back();
