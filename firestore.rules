@@ -14,7 +14,7 @@ service cloud.firestore {
     // 지운 내용 기록: 본인만
     match /users/{uid}/deletions/{id} {
       allow read, delete: if isOwner(uid);
-      allow create: if isOwner(uid) && request.resource.data.noteId is string;
+      allow create, update: if isOwner(uid) && request.resource.data.noteId is string; // 끊긴 기록을 같은 id로 다시 보낼 때 update
     }
 
     // 백업 (메모마다 최신·직전·줄어들기 전): 본인만
