@@ -62,8 +62,7 @@ export class LocalStore {
   async remove(id) {
     const map = this.read();
     delete map[id];
-    this.write(map);
-    this.writeDeletions(this.readDeletions().filter((r) => r.noteId !== id));
+    this.write(map); // 지운 내용 기록은 남김 (모든 메모의 지운 내용에서 볼 수 있도록)
   }
   // 빈 메모 정리용: 메모만 치우고 기록·백업은 남김
   async discard(id) { const map = this.read(); delete map[id]; this.write(map); }
@@ -79,6 +78,7 @@ export class LocalStore {
     this.writeDeletions([{ id, ...rec }, ...list]);
   }
   async listDeletions(noteId) { return this.readDeletions().filter((r) => r.noteId === noteId); }
+  async listAllDeletions() { return this.readDeletions().sort((a, b) => b.savedAt - a.savedAt); }
 
   async trash(id) { this.mark(id, { deletedAt: Date.now() }); }
   async restore(id) { this.mark(id, { deletedAt: null }); }
@@ -147,10 +147,12 @@ export class CloudStore {
   // 사용자가 '영구 삭제'·'휴지통 비우기' 했을 때만
   async remove(id) {
     this.fs.deleteDoc(this.fs.doc(this.col, id)).catch(console.error);
-    this.removeBackups(id); // 영구 삭제하면 백업도 삭제
-    // 영구 삭제하면 그 메모의 지운 내용 기록도 함께 삭제
-    const { query, where, getDocs } = this.fs;
-    getDocs(query(this.deletions, where('noteId', '==', id))).then((snap) => this.purgeDeletions(snap.docs)).catch(() => {});
+    this.removeBackups(id); // 영구 삭제하면 백업도 삭제 (지운 내용 기록은 남김)
+  }
+  async listAllDeletions(max = 1000) {
+    const { query, orderBy, limit, getDocs } = this.fs;
+    const snap = await getDocs(query(this.deletions, orderBy('savedAt', 'desc'), limit(max)));
+    return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
   }
   /* 백업: users/{uid}/backups/{메모id~latest|prev|guard}, 마지막 백업: users/{uid}/meta/backup */
   async getAllNotes(includeTrash = false) {

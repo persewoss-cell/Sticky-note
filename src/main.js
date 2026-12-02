@@ -10,7 +10,8 @@ import { applyHanging } from './indent.js';
 import { backupSection, startAutoBackup } from './backup.js';
 import { wrapInlineRuns } from './lines.js';
 import { maximizeButton, minimizeButton } from './maximize.js';
-import { openHistory } from './history.js';
+import { openHistory, openAllDeletions, noteTitle } from './history.js';
+import { htmlToLines } from './lines.js';
 
 const desktop = window.desktop || null; // Electron preload 가 제공 (Windows 앱일 때만)
 const app = document.getElementById('app');
@@ -175,6 +176,7 @@ function renderList(store, session) {
         ]) }));
       return;
     }
+    const allDelBtn = h('button', { class: 'icon-btn', title: '모든 메모의 지운 내용', html: I.history, onClick: () => openAllDeletions({ store, notes: [...notes, ...trashed] }) });
     const trashBtn = h('button', { class: 'icon-btn badge-wrap', title: `휴지통 (${trashed.length})`, html: I.trash, onClick: openTrash },
       trashed.length ? h('span', { class: 'badge' }, trashed.length > 99 ? '99+' : String(trashed.length)) : null);
     const name = session?.user?.email || '';
@@ -183,7 +185,7 @@ function renderList(store, session) {
     if (isDesktop) {
       header.replaceChildren(titleBar(
         [h('button', { class: 'icon-btn', title: '새 메모 (Ctrl+N)', html: I.plus, onClick: newNote })],
-        [trashBtn, h('button', { class: 'icon-btn', title: '설정', html: I.gear, onClick: openSettings })]),
+        [allDelBtn, trashBtn, h('button', { class: 'icon-btn', title: '설정', html: I.gear, onClick: openSettings })]),
         h('h1', { class: 'list-title' }, '스티커 메모'));
     } else {
       header.replaceChildren(avatar, h('div', { class: 'grow' }),
@@ -196,7 +198,7 @@ function renderList(store, session) {
           settings.set({ layout: s().layout === 'grid' ? 'list' : 'grid' }); draw(); } }),
         h('button', { class: 'icon-btn', title: '검색', html: I.search, onClick: () => {
           searchRow.classList.toggle('open'); if (searchRow.classList.contains('open')) search.focus(); else { search.value = ''; query = ''; draw(); } } }),
-        trashBtn);
+        allDelBtn, trashBtn);
     }
   }
 
@@ -409,7 +411,14 @@ function renderList(store, session) {
     const restore = (list) => { list.forEach((n) => store.restore(n.id)); toast(list.length > 1 ? `메모 ${list.length}개를 복원했습니다` : '메모를 복원했습니다'); };
     const purge = async (list, msg) => {
       if (!(await confirmDialog(msg, { ok: '영구 삭제' }))) return;
-      list.forEach((n) => { purged.add(n.id); store.remove(n.id); });
+      list.forEach((n) => {
+        purged.add(n.id);
+        // 영구 삭제 직전 메모 전체를 '지운 내용'에 기록 → 모든 메모의 지운 내용에서 되살릴 수 있음
+        const lines = htmlToLines(n.html);
+        if (lines.some((l) => l.trim())) store.addDeletion?.({ noteId: n.id, savedAt: Date.now(), title: noteTitle(n.html), purged: true,
+          items: [{ type: 'line', lines, prev: null, next: null }] }, 'purge-' + n.id);
+        store.remove(n.id);
+      });
     };
     trashView = {
       draw() {
