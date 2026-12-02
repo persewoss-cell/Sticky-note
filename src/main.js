@@ -7,7 +7,7 @@ import { showMenu, confirmDialog, sheet, closeMenu } from './ui.js';
 import { renderNoteWindow } from './noteWindow.js';
 import { ensureFontsIn } from './fonts.js';
 import { applyHanging } from './indent.js';
-import { backupSection, startAutoBackup } from './backup.js';
+import { backupSection, startAutoBackup, localBackupSection, runLocalBackup } from './backup.js';
 import { wrapInlineRuns } from './lines.js';
 import { maximizeButton, minimizeButton } from './maximize.js';
 import { openHistory, openAllDeletions, noteTitle } from './history.js';
@@ -41,17 +41,21 @@ async function boot() {
     if (uid === current) return;
     current = uid;
     if (!user) {
-      if (noteParam) { desktop?.closeWindow(); return; }
+      if (noteParam || params.get('backup')) { desktop?.closeWindow(); return; }
       desktop?.closeAllNotes?.();
       return renderAuth(fb);
     }
     const store = new CloudStore(fb, user.uid);
-    if (!noteParam) await offerMigration(store);
+    if (!noteParam && !params.get('backup')) await offerMigration(store);
     start(store, { user, fb });
   });
 }
 
 function start(store, session) {
+  if (params.get('backup') === '1') { // 보이지 않는 창: PC 백업만 하고 닫힘 (Windows 앱이 하루 두 번 띄움)
+    runLocalBackup(store).finally(() => setTimeout(() => desktop?.closeWindow(), 500));
+    return;
+  }
   if (store.kind === 'cloud') startAutoBackup(store); // 하루 두 번 꼴 자동 백업 (어느 창이든 켜져 있으면)
   if (noteParam) return renderNoteWindow(app, store, noteParam, params.get('new') === '1');
   renderList(store, session);
@@ -367,6 +371,7 @@ function renderList(store, session) {
           cloudConfigured() ? h('button', { class: 'btn btn-primary', onClick: () => { settings.set({ mode: null }); location.reload(); } }, '로그인') : null),
       h('h3', {}, '백업'),
       backupSection(store, { onClose: () => close() }),
+      isDesktop ? [h('h3', {}, 'PC 백업 (암호화 파일)'), localBackupSection(store)] : null,
       h('h3', {}, '일반'),
       opt('테마', 'theme', [['system', '시스템 설정'], ['light', '밝게'], ['dark', '어둡게']]),
       check('삭제 전에 확인', st.confirmDelete, (v) => settings.set({ confirmDelete: v })),

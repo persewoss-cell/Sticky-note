@@ -2,7 +2,7 @@
 //  - 노트 목록 창 1개 + 메모마다 별도 창 (바탕화면에 붙여두는 스티커 메모)
 //  - 창 위치/크기 기억, 다음 실행 때 열려 있던 메모 복원
 //  - 트레이 아이콘, Windows 시작 시 자동 실행, 전역 단축키 Ctrl+Alt+N
-const { app, BrowserWindow, ipcMain, protocol, net, Tray, Menu, screen, globalShortcut, shell, nativeImage, dialog } = require('electron');
+const { app, BrowserWindow, ipcMain, protocol, net, Tray, Menu, screen, globalShortcut, shell, nativeImage, dialog, safeStorage } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { pathToFileURL } = require('url');
@@ -255,6 +255,8 @@ app.whenReady().then(() => {
   applyLoginItem();
   createTray();
   setupUpdater();
+  setTimeout(maybeAutoBackup, 60 * 1000);           // 켜고 1분 뒤 확인
+  setInterval(maybeAutoBackup, 30 * 60 * 1000);     // 그 뒤 30분마다 확인 (12시간 지났으면 백업)
   globalShortcut.register('CommandOrControl+Alt+N', () => openNote(crypto.randomUUID().replace(/-/g, ''), { isNew: true }));
 
   const toRestore = Object.entries(state.notes).filter(([, n]) => n.open).map(([id]) => id);
@@ -276,6 +278,71 @@ async function manualCheck() {
   const r = await updater.checkForUpdates().catch(() => null);
   if (!r?.isUpdateAvailable) dialog.showMessageBox({ type: 'info', title: '스티커 메모', message: `최신 버전입니다 (v${app.getVersion()}).` });
 }
+/* ───────── PC 백업 (암호화 파일) ─────────
+   - 하루 두 번 자동: 마지막 PC 백업 후 12시간 지나면, 보이지 않는 창이 메모를 모아 비밀번호로 암호화해서 폴더에 저장
+   - 백업 비밀번호는 이 PC 의 Windows 계정으로 잠가서 보관 (safeStorage) → 자동 백업이 비밀번호를 다시 묻지 않음
+   - 폴더의 백업 파일은 최근 30개만 남김 */
+const LB_EVERY = 12 * 60 * 60 * 1000, LB_KEEP = 30;
+const lbDefaults = () => ({ enabled: true, folder: path.join(app.getPath('documents'), '스티커메모 백업'), lastAt: 0, lastError: '' });
+const lb = () => (state.localBackup = { ...lbDefaults(), ...(state.localBackup || {}) });
+const pwFile = () => path.join(app.getPath('userData'), 'backup-password.bin');
+function getBackupPassword() {
+  try { return safeStorage.decryptString(fs.readFileSync(pwFile())); } catch { return null; }
+}
+function backupFiles() {
+  try {
+    return fs.readdirSync(lb().folder).filter((f) => /^sticky-note-.*\.stbak$/.test(f))
+      .map((f) => ({ name: f, ...(() => { const st = fs.statSync(path.join(lb().folder, f)); return { size: st.size, at: st.mtimeMs }; })() }))
+      .sort((a, b) => b.at - a.at);
+  } catch { return []; }
+}
+let backupWin = null;
+function runBackupWindow() {
+  if (backupWin && !backupWin.isDestroyed()) return;
+  backupWin = new BrowserWindow({ show: false, width: 400, height: 300, webPreferences: baseWebPrefs });
+  loadPage(backupWin, 'backup=1');
+  const kill = setTimeout(() => { if (backupWin && !backupWin.isDestroyed()) backupWin.destroy(); }, 3 * 60 * 1000);
+  backupWin.on('closed', () => { clearTimeout(kill); backupWin = null; });
+}
+function maybeAutoBackup() {
+  const c = lb();
+  if (!c.enabled || !getBackupPassword() || Date.now() - (c.lastAt || 0) < LB_EVERY) return;
+  runBackupWindow();
+}
+ipcMain.handle('lbackup:get', () => ({ ...lb(), hasPassword: !!getBackupPassword(), files: backupFiles().length }));
+ipcMain.handle('lbackup:set', (_e, key, value) => { if (key === 'enabled') { lb().enabled = !!value; saveState(); } });
+ipcMain.handle('lbackup:chooseFolder', async (e) => {
+  const r = await dialog.showOpenDialog(BrowserWindow.fromWebContents(e.sender), { title: '백업 파일을 저장할 폴더', defaultPath: lb().folder, properties: ['openDirectory', 'createDirectory'] });
+  if (r.canceled || !r.filePaths[0]) return null;
+  lb().folder = r.filePaths[0]; saveState(); return lb().folder;
+});
+ipcMain.handle('lbackup:setPassword', (_e, pw) => {
+  if (typeof pw !== 'string' || pw.length < 6) return false;
+  if (!safeStorage.isEncryptionAvailable()) throw new Error('이 PC에서는 비밀번호를 안전하게 보관할 수 없습니다');
+  fs.writeFileSync(pwFile(), safeStorage.encryptString(pw)); return true;
+});
+ipcMain.handle('lbackup:getPassword', () => getBackupPassword());
+ipcMain.handle('lbackup:write', (_e, content, count) => {
+  const c = lb();
+  try {
+    fs.mkdirSync(c.folder, { recursive: true });
+    const d = new Date(), p2 = (n) => String(n).padStart(2, '0');
+    const name = `sticky-note-${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}-${p2(d.getHours())}${p2(d.getMinutes())}${p2(d.getSeconds())}.stbak`;
+    fs.writeFileSync(path.join(c.folder, name), content);
+    backupFiles().slice(LB_KEEP).forEach((f) => { try { fs.unlinkSync(path.join(c.folder, f.name)); } catch {} }); // 최근 30개만
+    c.lastAt = Date.now(); c.lastCount = count; c.lastError = ''; saveState();
+    return { ok: true, name };
+  } catch (err) { c.lastError = err.message; saveState(); return { ok: false, error: err.message }; }
+});
+ipcMain.handle('lbackup:fail', (_e, msg) => { lb().lastError = String(msg || ''); saveState(); });
+ipcMain.handle('lbackup:runNow', () => { runBackupWindow(); return true; });
+ipcMain.handle('lbackup:openFolder', () => { fs.mkdirSync(lb().folder, { recursive: true }); return shell.openPath(lb().folder); });
+ipcMain.handle('lbackup:list', () => backupFiles());
+ipcMain.handle('lbackup:read', (_e, name) => {
+  if (!/^sticky-note-[\w-]+\.stbak$/.test(name)) throw new Error('잘못된 파일 이름');
+  return fs.readFileSync(path.join(lb().folder, name), 'utf8');
+});
+
 /* ───────── 자동 업데이트 (GitHub 릴리스) ─────────
    켤 때와 6시간마다 새 버전 확인 → 있으면 물어봄 → [업데이트] 누르면 내려받아 설치 후 다시 켜짐
    (열려 있던 메모는 종료 직전 상태 그대로 다시 열림). [나중에] 누르면 조용히 받아 두었다가 다음 종료 때 설치 */

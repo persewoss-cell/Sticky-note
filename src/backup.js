@@ -6,7 +6,8 @@
 //  - 영구 삭제한 메모의 백업은 store.remove 에서 함께 삭제
 //  - 파일로 내려받기 / 불러오기 (서버와 별도로 PC에 보관)
 import { h, sanitize, htmlToText, formatTime, toast } from './util.js';
-import { sheet, confirmDialog } from './ui.js';
+import { sheet, confirmDialog, promptPassword } from './ui.js';
+import { encryptBackup, decryptBackup, isEncryptedBackup } from './crypto.js';
 import { newId } from './store.js';
 import { findDeletions } from './lines.js';
 
@@ -155,36 +156,131 @@ export async function openRestore(store) {
 /* ───────── 파일로 내려받기 / 불러오기 ───────── */
 async function exportFile(store) {
   try {
+    const pw = await promptPassword({ title: '백업 파일 비밀번호', confirm: true, ok: '암호화해서 내려받기',
+      message: '메모에 민감한 내용이 있을 수 있어 파일을 암호화합니다. 이 비밀번호를 알아야 파일을 열 수 있어요. 잊으면 아무도 열 수 없으니 꼭 기억해 두세요.' });
+    if (!pw) return;
     const notes = await store.getAllNotes(true);
-    const data = { app: 'sticky-note', version: 1, exportedAt: Date.now(), notes };
-    const blob = new Blob([JSON.stringify(data, null, 1)], { type: 'application/json' });
-    const d = new Date();
-    const a = h('a', { href: URL.createObjectURL(blob), download: `sticky-note-backup-${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}-${String(d.getHours()).padStart(2, '0')}${String(d.getMinutes()).padStart(2, '0')}.json` });
+    const content = await encryptBackup({ app: 'sticky-note', version: 1, exportedAt: Date.now(), notes }, pw);
+    const blob = new Blob([content], { type: 'application/octet-stream' });
+    const d = new Date(), p2 = (n) => String(n).padStart(2, '0');
+    const a = h('a', { href: URL.createObjectURL(blob), download: `sticky-note-${d.getFullYear()}${p2(d.getMonth() + 1)}${p2(d.getDate())}-${p2(d.getHours())}${p2(d.getMinutes())}.stbak` });
     document.body.append(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-    toast(`메모 ${notes.length}개를 파일로 내려받았습니다`);
+    toast(`메모 ${notes.length}개를 암호화해서 내려받았습니다`);
   } catch (e) { toast('내려받기 실패: ' + e.message); }
 }
 
+/** 파일 내용(문자열) → 메모 목록. 암호화된 파일이면 비밀번호를 물음 (PC 에 저장된 백업 비밀번호를 먼저 시도) */
+async function readBackupContent(text) {
+  const data = JSON.parse(text);
+  if (!isEncryptedBackup(data)) return data;
+  const saved = await window.desktop?.localBackup?.getPassword?.().catch(() => null);
+  if (saved) { try { return await decryptBackup(data, saved); } catch {} }
+  for (;;) {
+    const pw = await promptPassword({ title: '백업 파일 비밀번호', message: '이 백업 파일을 만들 때 정한 비밀번호를 입력하세요.' });
+    if (!pw) return null;
+    try { return await decryptBackup(data, pw); } catch (e) { toast(e.message, 2500); }
+  }
+}
+
+/** 백업 내용을 지금 메모에 불러오기: 지금 메모는 그대로, 없거나 내용이 다른 메모만 추가 */
+async function importData(store, data) {
+  if (data?.app !== 'sticky-note' || !Array.isArray(data.notes)) throw new Error('스티커 메모 백업 파일이 아닙니다');
+  const existing = new Map((await store.getAllNotes(true)).map((n) => [n.id, n]));
+  const toAdd = data.notes.filter((n) => !existing.has(n.id) || existing.get(n.id).html !== n.html);
+  if (!toAdd.length) return toast('불러올 새 내용이 없습니다 (이미 모두 같음)');
+  const when = data.exportedAt ? ` (${formatTime(data.exportedAt)} 백업)` : '';
+  if (!(await confirmDialog(`백업${when}의 메모 ${data.notes.length}개 중 ${toAdd.length}개를 불러올까요?\n지금 메모는 그대로 두고, 없거나 내용이 다른 메모만 새로 추가합니다.`, { ok: '불러오기', danger: false }))) return;
+  for (const n of toAdd) {
+    const id = existing.has(n.id) ? newId() : n.id; // 같은 메모가 이미 있으면 새 메모로
+    await store.create(id, { html: sanitize(n.html || ''), text: n.text || htmlToText(n.html), color: n.color || 'yellow', pinned: !!n.pinned, createdAt: n.createdAt || Date.now(), deletedAt: n.deletedAt || null });
+  }
+  toast(`메모 ${toAdd.length}개를 불러왔습니다`);
+}
+
 function importFile(store) {
-  const input = h('input', { type: 'file', accept: '.json,application/json', hidden: true });
+  const input = h('input', { type: 'file', accept: '.stbak,.json,application/json', hidden: true });
   input.addEventListener('change', async () => {
     const f = input.files?.[0]; input.remove();
     if (!f) return;
-    try {
-      const data = JSON.parse(await f.text());
-      if (data?.app !== 'sticky-note' || !Array.isArray(data.notes)) throw new Error('스티커 메모 백업 파일이 아닙니다');
-      const existing = new Map((await store.getAllNotes(true)).map((n) => [n.id, n]));
-      const toAdd = data.notes.filter((n) => !existing.has(n.id) || existing.get(n.id).html !== n.html);
-      if (!toAdd.length) return toast('불러올 새 내용이 없습니다 (이미 모두 같음)');
-      if (!(await confirmDialog(`파일의 메모 ${data.notes.length}개 중 ${toAdd.length}개를 불러올까요?\n지금 메모는 그대로 두고, 없거나 내용이 다른 메모만 새로 추가합니다.`, { ok: '불러오기', danger: false }))) return;
-      for (const n of toAdd) {
-        const id = existing.has(n.id) ? newId() : n.id; // 같은 메모가 이미 있으면 새 메모로
-        await store.create(id, { html: sanitize(n.html || ''), text: n.text || htmlToText(n.html), color: n.color || 'yellow', pinned: !!n.pinned, createdAt: n.createdAt || Date.now(), deletedAt: n.deletedAt || null });
-      }
-      toast(`메모 ${toAdd.length}개를 불러왔습니다`);
-    } catch (e) { toast('불러오기 실패: ' + e.message, 4000); }
+    try { const data = await readBackupContent(await f.text()); if (data) await importData(store, data); }
+    catch (e) { toast('불러오기 실패: ' + e.message, 4000); }
   });
   document.body.append(input);
   input.click();
+}
+
+/* ───────── PC 백업 (Windows 앱) ───────── */
+/** 메모 전체를 PC 백업 비밀번호로 암호화해서 백업 폴더에 저장 */
+export async function runLocalBackup(store) {
+  const lb = window.desktop?.localBackup;
+  if (!lb) return { ok: false, error: 'Windows 앱에서만 됩니다' };
+  try {
+    const pw = await lb.getPassword();
+    if (!pw) throw new Error('백업 비밀번호를 먼저 정하세요');
+    const notes = await store.getAllNotes(true);
+    const content = await encryptBackup({ app: 'sticky-note', version: 1, exportedAt: Date.now(), notes }, pw);
+    return await lb.write(content, notes.length);
+  } catch (e) { lb.fail(e.message); return { ok: false, error: e.message }; }
+}
+
+export function localBackupSection(store) {
+  const lb = window.desktop?.localBackup;
+  if (!lb) return null; // 예전 Windows 앱(업데이트 전)이나 휴대폰에서는 숨김
+  const status = h('span', { class: 'muted small' }, '확인 중...');
+  const folder = h('span', { class: 'muted small lb-folder' });
+  const auto = h('input', { type: 'checkbox', class: 'switch', onChange: (e) => lb.set('enabled', e.target.checked) });
+  const pwBtn = h('button', { class: 'btn' }, '비밀번호 정하기');
+  const refresh = async () => {
+    const c = await lb.get();
+    auto.checked = c.enabled;
+    pwBtn.textContent = c.hasPassword ? '비밀번호 바꾸기' : '비밀번호 정하기';
+    folder.textContent = '폴더: ' + c.folder;
+    status.textContent = !c.hasPassword ? '백업 비밀번호를 정하면 자동 백업이 시작됩니다'
+      : c.lastError ? '마지막 백업 실패: ' + c.lastError
+      : c.lastAt ? `마지막 PC 백업: ${formatTime(c.lastAt)} · 메모 ${c.lastCount ?? '-'}개 · 파일 ${c.files}개 (최근 30개 보관)` : '아직 PC 백업 전';
+  };
+  pwBtn.addEventListener('click', async () => {
+    const c = await lb.get();
+    const pw = await promptPassword({ title: c.hasPassword ? 'PC 백업 비밀번호 바꾸기' : 'PC 백업 비밀번호 정하기', confirm: true, ok: '저장',
+      message: '백업 파일을 이 비밀번호로 암호화합니다. 다른 PC나 휴대폰에서 복원할 때 필요해요. 잊으면 아무도 열 수 없으니 꼭 기억해 두세요.' +
+        (c.hasPassword ? ' (이미 만든 백업 파일은 예전 비밀번호로 열어야 해요)' : '') });
+    if (!pw) return;
+    try { await lb.setPassword(pw); toast('비밀번호를 저장했습니다. 지금 첫 백업을 만듭니다'); const r = await runLocalBackup(store); toast(r.ok ? 'PC에 백업했습니다' : '백업 실패: ' + r.error); }
+    catch (e) { toast('저장 실패: ' + e.message, 4000); }
+    refresh();
+  });
+  refresh();
+  const btn = (label, fn, cls = 'btn') => h('button', { class: cls, onClick: fn }, label);
+  return h('div', { class: 'backup-box' },
+    h('div', { class: 'set-row' }, status),
+    h('label', { class: 'set-row' }, h('span', {}, '하루 두 번 자동으로 PC에 백업'), auto),
+    h('div', { class: 'set-row' }, folder),
+    h('div', { class: 'backup-btns' }, pwBtn,
+      btn('폴더 바꾸기', async () => { if (await lb.chooseFolder()) { toast('백업 폴더를 바꿨습니다'); refresh(); } }),
+      btn('폴더 열기', () => lb.openFolder())),
+    h('div', { class: 'backup-btns' },
+      btn('지금 PC에 백업', async (e) => {
+        e.currentTarget.disabled = true;
+        const r = await runLocalBackup(store);
+        toast(r.ok ? 'PC에 백업했습니다 (' + r.name + ')' : '백업 실패: ' + r.error, 3500);
+        e.currentTarget.disabled = false; refresh();
+      }),
+      btn('PC 백업에서 복원', () => openLocalRestore(store), 'btn btn-primary')));
+}
+
+async function openLocalRestore(store) {
+  const lb = window.desktop.localBackup;
+  const files = await lb.list();
+  const box = h('div', { class: 'history' });
+  const close = sheet('PC 백업에서 복원', box);
+  box.replaceChildren(
+    h('p', { class: 'muted small history-info' }, '백업 파일을 고르면 지금 메모는 그대로 두고, 없거나 내용이 다른 메모만 새로 추가합니다.'),
+    files.length ? h('div', { class: 'history-list' }, files.map((f) => h('div', { class: 'history-item' },
+      h('div', { class: 'hi-top' }, h('b', {}, formatTime(f.at) + ' 백업'), h('span', { class: 'muted' }, Math.max(1, Math.round(f.size / 1024)) + 'KB')),
+      h('div', { class: 'hi-actions' }, h('button', { class: 'btn btn-primary', onClick: async () => {
+        try { const data = await readBackupContent(await lb.read(f.name)); if (data) { close(); await importData(store, data); } }
+        catch (e) { toast('복원 실패: ' + e.message, 4000); }
+      } }, '이 백업에서 불러오기')))))
+      : h('div', { class: 'empty-state' }, 'PC 백업 파일이 없습니다.'));
 }

@@ -380,3 +380,8 @@ body.is-desktop { overflow: hidden; }
 .backup-preview img { max-width: 100%; max-height: 80px; }
 .hi-note { font-size: 14.5px; }
 .hi-tag.warn { background: rgba(209,52,56,.12); color: var(--danger); }
+.dialog-title { margin: 0 0 8px; font-size: 16px; }
+.pw-input { width: 100%; border: 1px solid var(--line); background: var(--surface); color: var(--text); border-radius: 8px; padding: 10px; margin: 4px 0; outline: none; }
+.pw-input:focus { border-color: var(--primary); }
+.dialog .auth-error { margin: 4px 0 10px; }
+.lb-folder { word-break: break-all; }

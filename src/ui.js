@@ -81,3 +81,29 @@ export function sheet(title, content) {
   requestAnimationFrame(() => overlay.classList.add('show'));
   return close;
 }
+
+/** 비밀번호 입력 창. confirm=true 면 확인용 칸도 (새로 정할 때). 취소하면 null */
+export function promptPassword({ title = '비밀번호', message = '', confirm = false, ok = '확인' } = {}) {
+  return new Promise((resolve) => {
+    const pw = h('input', { type: 'password', class: 'pw-input', placeholder: '비밀번호 (6자 이상)', autocomplete: 'new-password' });
+    const pw2 = confirm ? h('input', { type: 'password', class: 'pw-input', placeholder: '한 번 더 입력', autocomplete: 'new-password' }) : null;
+    const err = h('p', { class: 'auth-error' });
+    const done = (v) => { overlay.remove(); resolve(v); };
+    const submit = () => {
+      if (pw.value.length < 6) return (err.textContent = '6자 이상 입력하세요');
+      if (confirm && pw.value !== pw2.value) return (err.textContent = '두 비밀번호가 다릅니다');
+      done(pw.value);
+    };
+    [pw, pw2].forEach((i) => i?.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); if (e.key === 'Escape') done(null); }));
+    const overlay = h('div', { class: 'overlay', onClick: (e) => e.target === overlay && done(null) },
+      h('div', { class: 'dialog' },
+        h('h3', { class: 'dialog-title' }, title),
+        message ? h('p', { class: 'muted small' }, message) : null,
+        pw, pw2, err,
+        h('div', { class: 'dialog-btns' },
+          h('button', { class: 'btn', onClick: () => done(null) }, '취소'),
+          h('button', { class: 'btn btn-primary', onClick: submit }, ok))));
+    document.body.append(overlay);
+    pw.focus();
+  });
+}

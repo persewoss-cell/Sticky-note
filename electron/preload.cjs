@@ -18,4 +18,18 @@ contextBridge.exposeInMainWorld('desktop', {
   isMaximized: () => ipcRenderer.invoke('window:isMaximized'),
   onMaximizeChange: (cb) => ipcRenderer.on('window:maximized', (_e, v) => cb(v)),
   onFocusChange: (cb) => ipcRenderer.on('window:focus', (_e, v) => cb(v)),
+  // PC 백업 (암호화 파일)
+  localBackup: {
+    get: () => ipcRenderer.invoke('lbackup:get'),
+    set: (k, v) => ipcRenderer.invoke('lbackup:set', k, v),
+    chooseFolder: () => ipcRenderer.invoke('lbackup:chooseFolder'),
+    setPassword: (pw) => ipcRenderer.invoke('lbackup:setPassword', pw),
+    getPassword: () => ipcRenderer.invoke('lbackup:getPassword'),
+    write: (content, count) => ipcRenderer.invoke('lbackup:write', content, count),
+    fail: (msg) => ipcRenderer.invoke('lbackup:fail', msg),
+    runNow: () => ipcRenderer.invoke('lbackup:runNow'),
+    openFolder: () => ipcRenderer.invoke('lbackup:openFolder'),
+    list: () => ipcRenderer.invoke('lbackup:list'),
+    read: (name) => ipcRenderer.invoke('lbackup:read', name),
+  },
 });
