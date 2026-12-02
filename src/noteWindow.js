@@ -24,6 +24,7 @@ export function renderNoteWindow(root, store, id, isNew) {
     h('button', { class: 'icon-btn', title: '노트 목록 (Ctrl+H)', html: I.list, onClick: () => desktop.openList() }),
     pinBtn,
     h('button', { class: 'icon-btn', title: '메모 삭제 (Ctrl+D)', html: I.trash, onClick: () => del() }),
+    h('button', { class: 'icon-btn', title: '설정', html: I.gear, onClick: () => desktop.openList('settings') }),
     minimizeButton(),
     maximizeButton(),
     h('button', { class: 'icon-btn', title: '닫기 (Ctrl+W)', html: I.close, onClick: () => close() }));

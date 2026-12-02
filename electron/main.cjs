@@ -102,7 +102,7 @@ function guardNavigation(win) {
 
 /* ───────── 노트 목록 창 ───────── */
 let listWin = null;
-function openList() {
+function openList(hash = '') {
   if (listWin && !listWin.isDestroyed()) { if (listWin.isMinimized()) listWin.restore(); listWin.show(); listWin.focus(); return listWin; }
   const b = visibleBounds(state.list.bounds) || (() => {
     const wa = screen.getPrimaryDisplay().workArea;
@@ -114,7 +114,7 @@ function openList() {
     webPreferences: baseWebPrefs,
   });
   guardNavigation(listWin);
-  loadPage(listWin, '');
+  loadPage(listWin, hash);
   listWin.once('ready-to-show', () => listWin.show());
   trackBounds(listWin, (bounds) => (state.list.bounds = bounds));
   watchSessionEnd(listWin);
@@ -177,7 +177,12 @@ ipcMain.on('note:deleted', (_e, id) => {
   const w = noteWins.get(id); if (w && !w.isDestroyed()) w.close();
   delete state.notes[id]; saveState();
 });
-ipcMain.on('list:open', () => openList());
+ipcMain.on('list:open', (_e, what) => {
+  if (what !== 'settings') return openList();
+  // 메모 창의 설정 버튼: 목록 창을 앞으로 가져와 설정을 엶 (새로 만든 창이면 주소로 전달)
+  if (listWin && !listWin.isDestroyed()) { openList(); listWin.webContents.send('list:settings'); }
+  else openList('settings=1');
+});
 ipcMain.on('window:close', (e) => {
   BrowserWindow.fromWebContents(e.sender)?.close();
 });

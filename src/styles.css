@@ -394,3 +394,7 @@ body.is-desktop { overflow: hidden; }
 .sheet .history-search { padding-top: 2px; }
 .sheet .trash-actions { padding-top: 4px; padding-bottom: 8px; margin-bottom: 4px; }
 .sheet .history-search .search-icon { right: 28px; }
+
+/* 메모 창이 좁아져도 ─ □ ✕ 까지 모든 버튼이 보이도록 버튼 폭을 줄임 */
+.is-desktop .note-titlebar .icon-btn { flex: 0 1 30px; min-width: 18px; overflow: hidden; }
+.is-desktop .note-titlebar .drag { min-width: 4px; }

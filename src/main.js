@@ -397,6 +397,9 @@ function renderList(store, session) {
   const fab = isDesktop ? null : h('button', { class: 'fab', title: '새 메모', html: I.plus, onClick: newNote });
   app.replaceChildren(h('div', { class: 'list-view' }, header, selHeader, searchRow, h('main', { class: 'scroll' }, grid)), ...(fab ? [fab] : []));
   draw();
+  if (!window.__settingsHook) window.__settingsHook = desktop?.onOpenSettings?.(() => { document.querySelectorAll('.overlay').forEach((o) => o.remove()); window.__openSettings?.(); }) || true;
+  window.__openSettings = openSettings;
+  if (params.get('settings') === '1') { history.replaceState(null, '', location.pathname); openSettings(); }
   if (!isDesktop && location.hash === '#new') { history.replaceState(null, '', location.pathname); newNote(); } // 홈 화면 아이콘 바로가기
 
   store.subscribe((list) => {
