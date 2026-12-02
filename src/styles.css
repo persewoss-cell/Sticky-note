@@ -385,3 +385,12 @@ body.is-desktop { overflow: hidden; }
 .pw-input:focus { border-color: var(--primary); }
 .dialog .auth-error { margin: 4px 0 10px; }
 .lb-folder { word-break: break-all; }
+
+/* ── 시트(설정·휴지통·지운 내용·복원): 스크롤해도 제목+X와 검색·도구 줄은 맨 위에 고정 ── */
+.sheet { padding-top: 0; }
+.sheet-head { position: sticky; top: 0; z-index: 3; background: var(--surface); margin: 0 -18px; padding: 8px 18px 0; }
+.sheet .history-search, .sheet .trash-actions { position: sticky; top: var(--sheet-head-h, 48px); z-index: 2; background: var(--surface);
+  margin-left: -18px; margin-right: -18px; padding-left: 18px; padding-right: 18px; }
+.sheet .history-search { padding-top: 2px; }
+.sheet .trash-actions { padding-top: 4px; padding-bottom: 8px; margin-bottom: 4px; }
+.sheet .history-search .search-icon { right: 28px; }

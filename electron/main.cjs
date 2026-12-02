@@ -275,8 +275,10 @@ app.on('will-quit', () => globalShortcut.unregisterAll());
 async function manualCheck() {
   if (!updater) return dialog.showMessageBox({ type: 'info', title: '스티커 메모', message: '설치된 앱에서만 업데이트를 확인할 수 있습니다.' });
   asked = false;
-  const r = await updater.checkForUpdates().catch(() => null);
-  if (!r?.isUpdateAvailable) dialog.showMessageBox({ type: 'info', title: '스티커 메모', message: `최신 버전입니다 (v${app.getVersion()}).` });
+  let err = null;
+  const r = await updater.checkForUpdates().catch((e) => { err = e; return null; });
+  if (err) dialog.showMessageBox({ type: 'warning', title: '스티커 메모', message: '업데이트를 확인하지 못했습니다. 인터넷 연결을 확인해 주세요.', detail: String(err?.message || err).slice(0, 300) });
+  else if (!r?.isUpdateAvailable) dialog.showMessageBox({ type: 'info', title: '스티커 메모', message: `최신 버전입니다 (v${app.getVersion()}).` });
 }
 /* ───────── PC 백업 (암호화 파일) ─────────
    - 하루 두 번 자동: 마지막 PC 백업 후 12시간 지나면, 보이지 않는 창이 메모를 모아 비밀번호로 암호화해서 폴더에 저장
@@ -356,11 +358,17 @@ function setupUpdater() {
   updater.on('update-available', async (info) => {
     if (asked) return;
     asked = true;
-    const { response } = await dialog.showMessageBox({
+    // 메모 창들 뒤에 숨지 않게 맨 앞에 띄움
+    const parent = allWins().find((w) => w.isVisible()) || null;
+    const wasTop = parent?.isAlwaysOnTop();
+    if (parent) { parent.setAlwaysOnTop(true, 'screen-saver'); parent.focus(); } else app.focus?.({ steal: true });
+    const opts = {
       type: 'info', title: '스티커 메모 업데이트', buttons: ['업데이트', '나중에'], defaultId: 0, cancelId: 1, noLink: true,
       message: `새 버전(${info.version})이 있습니다. 지금 업데이트할까요?`,
       detail: '내려받은 뒤 자동으로 설치하고 다시 켜집니다. 열려 있던 메모는 그대로 다시 열립니다.\n[나중에]를 누르면 다음에 앱을 종료할 때 설치됩니다.',
-    });
+    };
+    const { response } = await (parent ? dialog.showMessageBox(parent, opts) : dialog.showMessageBox(opts));
+    if (parent && !parent.isDestroyed()) parent.setAlwaysOnTop(!!wasTop);
     installNow = response === 0;
     updater.downloadUpdate().catch((e) => console.error(e));
   });
@@ -378,5 +386,7 @@ function setupUpdater() {
   updater.on('error', (e) => { console.error('업데이트 오류', e?.message); allWins().forEach((w) => w.setProgressBar(-1)); tray?.setToolTip('스티커 메모'); });
   const check = () => updater.checkForUpdates().catch(() => {});
   setTimeout(check, 5000);
-  setInterval(check, 6 * 60 * 60 * 1000);
+  setInterval(check, 30 * 60 * 1000); // 30분마다
+  // 트레이에 남아 있는 상태에서 아이콘을 다시 눌러 켤 때도 확인 ([나중에]를 눌렀어도 다시 물어봄)
+  app.on('second-instance', () => { if (!installNow) { asked = false; check(); } });
 }
