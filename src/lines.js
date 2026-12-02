@@ -74,7 +74,21 @@ export function htmlToLines(html) {
 }
 
 /* ───────── 비교 ───────── */
-function lcsPairs(a, b, eq = (x, y) => x === y) {
+function lcsPairs(a0, b0, eq = (x, y) => x === y) {
+  // 앞뒤로 같은 부분은 바로 짝짓고, 다른 가운데만 비교 (대부분의 편집이 아주 빨라짐)
+  let pre = 0;
+  while (pre < a0.length && pre < b0.length && eq(a0[pre], b0[pre])) pre++;
+  let suf = 0;
+  while (suf < a0.length - pre && suf < b0.length - pre && eq(a0[a0.length - 1 - suf], b0[b0.length - 1 - suf])) suf++;
+  const head = Array.from({ length: pre }, (_, i) => [i, i]);
+  const tail = Array.from({ length: suf }, (_, k) => [a0.length - suf + k, b0.length - suf + k]);
+  const a = a0.slice(pre, a0.length - suf), b = b0.slice(pre, b0.length - suf);
+  if (!a.length || !b.length) return [...head, ...tail];
+  if (a.length * b.length > 4_000_000) return [...head, ...tail]; // 너무 크면 가운데는 짝짓지 않음 (멈춤 방지)
+  const mid = lcsCore(a, b, eq).map(([i, j]) => [i + pre, j + pre]);
+  return [...head, ...mid, ...tail];
+}
+function lcsCore(a, b, eq) {
   const n = a.length, m = b.length;
   const dp = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1));
   for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--)
@@ -98,6 +112,13 @@ const similarity = (a, b) => {
 // 한 줄 안에서 지운 글자 구간 [시작, 끝] 목록 (원래 줄 기준 위치)
 function deletedSpans(before, after) {
   const A = [...before], B = [...after];
+  if (A.length * B.length > 250_000) { // 아주 긴 줄: 앞뒤 같은 부분을 뺀 가운데를 통째로
+    let p = 0; while (p < A.length && p < B.length && A[p] === B[p]) p++;
+    let q = 0; while (q < A.length - p && q < B.length - p && A[A.length - 1 - q] === B[B.length - 1 - q]) q++;
+    if (A.length - q <= p) return [];
+    const idx = [0]; A.forEach((c) => idx.push(idx[idx.length - 1] + c.length));
+    return [[idx[p], idx[A.length - q]]];
+  }
   const keep = new Set(lcsPairs(A, B).map(([i]) => i));
   const spans = [];
   for (let i = 0; i < A.length; i++) {
@@ -132,9 +153,10 @@ export function findDeletions(beforeHtml, afterHtml, minChars = 3) {
       if (pendingLines.length && count(text) >= minChars) out.push({ type: 'line', lines: pendingLines, prev: pendingPrev, next });
       pendingLines = [];
     };
+    const pairing = gapA.length * gapB.length <= 400; // 바뀐 줄이 아주 많으면(통째로 붙여넣기 등) 짝짓기 생략
     gapA.forEach((line, i) => {
       let best = -1, bestScore = 0.5;
-      gapB.forEach((cand, j) => {
+      if (pairing) gapB.forEach((cand, j) => {
         if (used.has(j)) return;
         const sc = similarity(line, cand);
         if (sc > bestScore) { bestScore = sc; best = j; }
@@ -154,4 +176,36 @@ export function findDeletions(beforeHtml, afterHtml, minChars = 3) {
     flushLines(A[a1] ?? null);
   }
   return out;
+}
+
+/* ───────── 3자 합치기 (두 기기에서 동시에 고칠 때) ─────────
+   base = 마지막으로 맞춰 둔 내용, local = 이 화면에서 고치는 중인 내용, remote = 다른 기기의 새 내용
+   - 다른 기기에서 추가한 줄은 이 화면에도 추가
+   - 다른 기기에서 지운 줄은, 이 화면에서 손대지 않은 줄이면 지움
+   - 양쪽이 같은 줄을 고쳤으면 둘 다 남김 (잃어버리지 않음) */
+export function blocksOf(html) {
+  const d = document.createElement('div');
+  d.innerHTML = html || '';
+  normalizeAll(d);
+  return [...d.childNodes].map((n) => (n.nodeType === 1 ? n.outerHTML : n.textContent)).filter((x) => x !== '');
+}
+export function merge3(baseHtml, localHtml, remoteHtml) {
+  const B = blocksOf(baseHtml), L = blocksOf(localHtml), R = blocksOf(remoteHtml);
+  const bl = new Map(lcsPairs(B, L)), br = new Map(lcsPairs(B, R));
+  const rToB = new Map([...br].map(([i, j]) => [j, i]));
+  // 결과는 이 화면 내용(L)에서 출발
+  const keep = L.map(() => true);
+  // 다른 기기에서 지운 줄 (이 화면에서는 그대로인 줄만)
+  B.forEach((_, i) => { if (!br.has(i) && bl.has(i)) keep[bl.get(i)] = false; });
+  // 다른 기기에서 추가한 줄: 바로 앞의 공통 줄 뒤에 끼워 넣음
+  const insertAfter = new Map(); // L 위치(-1 = 맨 앞) → 넣을 줄들
+  let anchorL = -1;
+  R.forEach((blk, j) => {
+    if (rToB.has(j)) { const bi = rToB.get(j); if (bl.has(bi)) anchorL = bl.get(bi); return; }
+    if (L.includes(blk)) return; // 이미 이 화면에도 있음
+    (insertAfter.get(anchorL) || insertAfter.set(anchorL, []).get(anchorL)).push(blk);
+  });
+  const out = [...(insertAfter.get(-1) || [])];
+  L.forEach((blk, i) => { if (keep[i]) out.push(blk); out.push(...(insertAfter.get(i) || [])); });
+  return out.join('');
 }

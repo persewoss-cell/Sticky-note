@@ -10,6 +10,8 @@ export const DELETION_CAP_BYTES = 200 * 1024 * 1024;
 const LOCAL_DELETION_CAP = 1.5 * 1024 * 1024; // 로그인 없이 쓸 때(브라우저 저장 공간 한도)
 const sizeOf = (o) => new Blob([JSON.stringify(o)]).size;
 import { firebaseConfig } from './firebase-config.js';
+import { merge3 } from './lines.js';
+import { htmlToText } from './util.js';
 
 export const newId = () =>
   (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2)).replace(/-/g, '');
@@ -87,6 +89,16 @@ export class LocalStore {
     if (map[id]) { map[id] = { ...map[id], ...patch }; this.write(map); }
   }
   async getAllNotes(includeTrash = false) { return this.all().filter((n) => includeTrash || !n.deletedAt); }
+  /** 버전 확인 저장: 서버 버전이 내가 기준으로 삼은 버전과 다르면 최신 내용과 합쳐서 저장 */
+  async saveNote(id, html, baseHtml, baseRev) {
+    const map = this.read(); const cur = map[id];
+    if (!cur) return { missing: true };
+    const curRev = cur.rev || 0;
+    const out = curRev !== baseRev && cur.html !== baseHtml ? merge3(baseHtml, html, cur.html) : html;
+    map[id] = { ...cur, html: out, text: htmlToText(out), updatedAt: Date.now(), rev: curRev + 1 };
+    this.write(map);
+    return { rev: curRev + 1, html: out, merged: out !== html };
+  }
   count() { return Object.keys(this.read()).length; }
   all() { return Object.entries(this.read()).map(([id, n]) => ({ id, ...n })); }
   clear() { this.write({}); }
@@ -154,6 +166,27 @@ export class CloudStore {
     const snap = await getDocs(query(this.deletions, orderBy('savedAt', 'desc'), limit(max)));
     return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
   }
+  /** 버전 확인 저장 (트랜잭션): 그사이 다른 기기가 저장했으면 최신 내용과 합쳐서 저장 → 옛 내용이 새 내용을 덮어쓰지 못함.
+   *  인터넷이 끊겨 트랜잭션을 못 쓰면 보통 저장(기기에 보관했다가 연결되면 전송) */
+  async saveNote(id, html, baseHtml, baseRev) {
+    const { runTransaction, doc } = this.fs;
+    const ref = doc(this.col, id);
+    try {
+      return await runTransaction(this.col.firestore, async (tx) => {
+        const snap = await tx.get(ref);
+        if (!snap.exists()) return { missing: true };
+        const cur = snap.data(); const curRev = cur.rev || 0;
+        const out = curRev !== baseRev && cur.html !== baseHtml ? merge3(baseHtml, html, cur.html) : html;
+        tx.update(ref, { html: out, text: htmlToText(out), updatedAt: Date.now(), rev: curRev + 1 });
+        return { rev: curRev + 1, html: out, merged: out !== html };
+      }, { maxAttempts: 5 });
+    } catch (e) {
+      console.warn('버전 확인 저장 실패 → 보통 저장', e?.code || e?.message);
+      this.update(id, { html, text: htmlToText(html), rev: (baseRev || 0) + 1 });
+      return { rev: (baseRev || 0) + 1, html, offline: true };
+    }
+  }
+
   /* 백업: users/{uid}/backups/{메모id~latest|prev|guard}, 마지막 백업: users/{uid}/meta/backup */
   async getAllNotes(includeTrash = false) {
     const snap = await this.fs.getDocs(this.col);

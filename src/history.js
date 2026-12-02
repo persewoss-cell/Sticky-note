@@ -51,6 +51,9 @@ export class DeletionLog {
     if (this.pendingBase == null) return;
     const before = this.pendingBase;
     this.pendingBase = null;
+    setTimeout(() => this.recordLoaded(before, loadedHtml), 300); // 메모가 먼저 열리고 난 뒤에 비교 (열기가 멈추지 않게)
+  }
+  recordLoaded(before, loadedHtml) {
     let items = [];
     try { items = findDeletions(before, loadedHtml, 1); } catch (e) { console.error(e); }
     const p = this.loadPending();

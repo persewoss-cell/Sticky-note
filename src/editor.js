@@ -8,7 +8,7 @@ import { showMenu, closeMenu } from './ui.js';
 import { FONT_GROUPS, FONTS, ensureFont, previewFont, ensureFontsIn, fontStack } from './fonts.js';
 import { DeletionLog } from './history.js';
 import { applyHanging, markerOf } from './indent.js';
-import { wrapInlineRuns, splitAtBreaks, leafBlocks, normalizeAll, blockText, findDeletions } from './lines.js';
+import { wrapInlineRuns, splitAtBreaks, leafBlocks, normalizeAll, blockText, findDeletions, merge3 } from './lines.js';
 
 export const TEXT_COLORS = [
   { name: '기본', value: null }, { name: '빨강', value: '#e03131' }, { name: '주황', value: '#e8590c' },
@@ -116,15 +116,22 @@ export class Editor {
     this.onScroll = () => this.floatBar.classList.contains('show') && this.positionFloat();
     window.addEventListener('scroll', this.onScroll, true);
     window.addEventListener('resize', this.onScroll);
-    window.addEventListener('beforeunload', () => { this.save.flush(); this.history.flush(); });
-    document.fonts?.addEventListener?.('loadingdone', () => this.hangSoon());
+    this.onUnload = () => { this.unloading = true; this.save.flush(); this.history.flush(); };
+    window.addEventListener('beforeunload', this.onUnload);
+    this.onFonts = () => this.hangSoon();
+    document.fonts?.addEventListener?.('loadingdone', this.onFonts);
     // 글씨체 메뉴가 바로 보이도록 글꼴 이름 미리보기를 조용히 받아 둠 (아주 작은 파일)
     setTimeout(() => FONTS.forEach(previewFont), 2500);
   }
 
   destroy() {
+    this.flushingOnClose = true; // 닫기 직전 마지막 저장은 끝까지 보냄
     this.save.flush();
     this.history.flush();
+    this.destroyed = true; // 닫힌 편집기는 더 이상 저장하지 않음 (예전 내용으로 덮어쓰기 방지)
+    clearTimeout(this.history.timer);
+    window.removeEventListener('beforeunload', this.onUnload);
+    document.fonts?.removeEventListener?.('loadingdone', this.onFonts);
     document.removeEventListener('selectionchange', this.onSel);
     window.removeEventListener('scroll', this.onScroll, true);
     window.removeEventListener('resize', this.onScroll);
@@ -276,26 +283,52 @@ export class Editor {
 
   /* ───────── 원격 변경 반영 ───────── */
   setNote(note) {
-    this.history.recover(); // 지난번 창이 닫히며 끊긴 '지운 내용' 기록을 마저 처리
+    if (this.destroyed) return;
+    this.color = note.color;
+    try { this.history.recover(); } catch (e) { console.error(e); } // 지난번 창이 닫히며 끊긴 '지운 내용' 기록을 마저 처리
     const html = sanitize(note.html);
     ensureFontsIn(html);
-    if (html === this.lastSaved || html === this.currentHtml()) { this.lastSaved = html; this.remoteHtml = null; this.history.loaded(this.lastSaved); return; }
-    if (this.lastSaved !== null && this.currentHtml() !== this.lastSaved) { this.remoteHtml = html; return; } // 저장 대기 중인 로컬 편집 우선 (다른 기기 내용은 기억해 둠)
+    // 이미 알고 있는 버전보다 예전 알림이면 무시
+    if (note.rev != null && this.baseRev != null && note.rev < this.baseRev && this.lastSaved !== null) return;
+    if (html === this.lastSaved || html === this.currentHtml()) {
+      this.lastSaved = html; this.remoteHtml = null; this.syncedHtml = html; this.baseRev = note.rev || 0;
+      this.history.loaded(this.lastSaved); return;
+    }
+    if ((this.dirty || this.inflight > 0) && this.lastSaved !== null) {
+      // 이 화면에서 고치는 중에 다른 기기 내용이 들어옴 → 둘을 합침 (어느 쪽 내용도 잃지 않음)
+      try {
+        this.history.beforeRemote();
+        const merged = merge3(this.syncedHtml ?? this.lastSaved, this.currentHtml(), html);
+        const caret = document.activeElement === this.body ? getOffsets(this.body) : null;
+        this.body.innerHTML = merged;
+        if (caret) setOffsets(this.body, caret);
+        const d = document.createElement('div'); d.innerHTML = html;
+        this.lastSaved = sanitize(d.innerHTML); // 기준 = 다른 기기 내용 → 합친 결과를 곧 저장
+        this.syncedHtml = html; this.baseRev = note.rev || 0;
+        this.remoteHtml = null;
+        this.history.remoteUpdate(this.currentHtml());
+        this.updateEmpty(); this.hangSoon();
+        this.save(); // dirty 유지 → 합친 내용 저장
+      } catch (e) { console.error(e); this.remoteHtml = html; }
+      return;
+    }
     const focused = document.activeElement === this.body;
     const caret = focused ? getOffsets(this.body) : null;
-    this.history.beforeRemote();
+    try { this.history.beforeRemote(); } catch (e) { console.error(e); }
+    this.recordRemoteLoss(this.lastSaved, html);
     this.remoteHtml = null;
     this.body.innerHTML = html;
     this.lastSaved = this.currentHtml(); // 브라우저가 정규화한 형태로 기억
-    this.history.remoteUpdate(this.lastSaved); // 다른 기기의 변경은 이 기기의 '지운 내용'으로 치지 않음
-    this.history.loaded(this.lastSaved);
+    this.syncedHtml = html; this.baseRev = note.rev || 0;
+    this.dirty = false;
+    try { this.history.remoteUpdate(this.lastSaved); this.history.loaded(this.lastSaved); } catch (e) { console.error(e); }
     if (caret) setOffsets(this.body, caret);
     this.updateEmpty();
     this.hangSoon();
   }
 
   /* 내어쓰기 (- 사과, 1. 사과 …): 화면에서만 맞춤 */
-  hangSoon() { cancelAnimationFrame(this.hangRaf); this.hangRaf = requestAnimationFrame(() => this.hang()); }
+  hangSoon() { if (this.destroyed) return; cancelAnimationFrame(this.hangRaf); this.hangRaf = requestAnimationFrame(() => this.hang()); }
   hang() {
     // 글씨 크기 칸이 비어 있으면 기본 크기(12)를 보여줌
     if (this.body.isConnected && this.sizeControls.some((i) => !i.value)) {
@@ -344,20 +377,74 @@ export class Editor {
       else this.body.append(...mk());
     }
     this.updateEmpty();
+    this.dirty = true;
     this.saveNow();
     return where;
   }
   updateEmpty() { this.body.classList.toggle('empty', !this.body.textContent.trim() && !this.body.querySelector('img, .todo')); }
 
   saveNow() {
+    // 사용자가 고치지 않았으면 절대 저장하지 않음 — 화면 정리(내어쓰기 등)로 바뀐 것을 저장해서
+    // 다른 기기의 새 내용을 옛 내용으로 덮어쓰는 일을 막음. 닫힌 편집기도 저장하지 않음.
+    if (!this.dirty || this.destroyed) return;
     const html = this.currentHtml();
-    if (html === this.lastSaved) return;
+    if (html === this.lastSaved) { this.dirty = false; return; }
     if (html.length > 850_000) { toast('메모가 너무 큽니다. 사진을 줄여주세요.'); return; }
     const prev = this.lastSaved;
-    this.protectRemote(html);
+    this.dirty = false;
+    try { this.protectRemote(html); } catch (e) { console.error(e); }
+    try { this.protectShrink(prev, html); } catch (e) { console.error(e); }
     this.lastSaved = html;
-    this.history.noteEdit(prev);
-    this.store.update(this.id, { html, text: htmlToText(html) });
+    try { this.history.noteEdit(prev); } catch (e) { console.error(e); }
+    if (!this.store.saveNote || this.unloading) { // 창을 닫는 순간 등: 기다릴 수 없으면 보통 저장
+      this.baseRev = (this.baseRev || 0) + 1;
+      this.store.update(this.id, { html, text: htmlToText(html), rev: this.baseRev });
+      this.syncedHtml = html;
+      return;
+    }
+    this.commitChain = (this.commitChain || Promise.resolve()).then(() => this.commit()).catch((e) => console.error(e));
+  }
+  // 서버에 저장: 내가 기준으로 삼은 버전(syncedHtml, baseRev)과 지금 내용을 보냄 → 그사이 바뀌었으면 합쳐짐
+  async commit() {
+    if (this.destroyed && !this.flushingOnClose) return;
+    const html = this.lastSaved;
+    this.inflight = (this.inflight || 0) + 1;
+    let r;
+    try { r = await this.store.saveNote(this.id, html, this.syncedHtml ?? html, this.baseRev || 0); }
+    finally { this.inflight--; }
+    if (r.missing) return;
+    this.baseRev = r.rev;
+    this.syncedHtml = r.html;
+    if (r.merged && !this.destroyed) {
+      // 다른 기기 내용과 합쳐졌음 → 화면에도 반영 (그사이 더 입력했으면 그것까지 합침)
+      const now = this.currentHtml();
+      const next = now === html ? r.html : merge3(html, now, r.html);
+      const caret = document.activeElement === this.body ? getOffsets(this.body) : null;
+      this.body.innerHTML = next;
+      if (caret) setOffsets(this.body, caret);
+      this.lastSaved = r.html;
+      try { this.history.remoteUpdate(r.html); } catch {}
+      this.updateEmpty(); this.hangSoon();
+      if (next !== r.html) { this.dirty = true; this.save(); }
+    }
+  }
+  // 다른 기기 내용이 들어오면서 이 화면에 있던 줄이 사라질 때 → '지운 내용'에 남김 (어떤 경우에도 흔적이 남도록)
+  recordRemoteLoss(before, after) {
+    if (!before || !this.store.addDeletion) return;
+    try {
+      const lost = findDeletions(before, after, 1);
+      if (lost.length) this.store.addDeletion({ noteId: this.id, savedAt: Date.now(), items: lost, remote: true }, 'remote-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6));
+    } catch (e) { console.error(e); }
+  }
+  // 메모가 비거나 절반 이하로 줄어드는 저장이면, 줄기 전 내용을 백업('줄어들기 전')에 먼저 보관
+  protectShrink(prev, html) {
+    if (!prev || !this.store.putBackup) return;
+    const len = (x) => htmlToText(x).replace(/\s/g, '').length + (x.match(/<img/gi)?.length || 0) * 20;
+    const before = len(prev), after = len(html);
+    if (before < 20 || after >= before * 0.5) return;
+    const text = htmlToText(prev);
+    this.store.putBackup(this.id, 'guard', { noteId: this.id, html: prev, text, color: this.color || 'yellow', pinned: false,
+      createdAt: Date.now(), updatedAt: Date.now(), at: Date.now(), slot: 'guard' }).catch(() => {});
   }
   // 이 화면이 저장하면 다른 기기에서 새로 바뀐 내용을 덮어쓰게 되는 경우: 덮어써질 내용을 '지운 내용'에 먼저 보관
   protectRemote(html) {
@@ -372,7 +459,8 @@ export class Editor {
     } catch (e) { console.error(e); }
   }
 
-  changed() { this.updateEmpty(); this.save(); this.hangSoon(); }
+  // 사용자가 실제로 고쳤을 때만 호출됨 (입력·버튼·붙여넣기 등) → 이때만 저장
+  changed() { this.dirty = true; this.updateEmpty(); this.save(); this.hangSoon(); }
 
   onInput(e) {
     this.cleanup();

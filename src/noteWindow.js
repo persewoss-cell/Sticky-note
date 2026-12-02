@@ -53,6 +53,7 @@ export function renderNoteWindow(root, store, id, isNew) {
   function close() {
     if (closing) return;
     closing = true;
+    ed.unloading = true; // 창이 곧 닫히므로 기다리지 않고 바로 저장
     ed.save.flush();
     ed.history.flush(); // 지운 내용 기록을 먼저 남김 (끊겨도 다음에 열 때 이어서 기록)
     cleanupEmptyNote(store, note, ed.currentHtml()); // 정말 빈 메모만 정리 (불러오기 전이면 아무것도 안 함)
