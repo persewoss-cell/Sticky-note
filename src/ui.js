@@ -70,12 +70,13 @@ export function confirmDialog(message, { ok = '삭제', danger = true } = {}) {
   });
 }
 
-export function sheet(title, content) {
+export function sheet(title, content, { onDismiss } = {}) {
   const close = () => { overlay.classList.remove('show'); setTimeout(() => overlay.remove(), 200); };
+  const dismiss = () => { close(); onDismiss?.(); }; // 사용자가 ✕나 바깥을 눌러 닫음
   const head = h('div', { class: 'sheet-head' }, h('h2', {}, title),
-    h('button', { class: 'icon-btn', html: I.close, title: '닫기', onClick: close }));
+    h('button', { class: 'icon-btn', html: I.close, title: '닫기', onClick: dismiss }));
   const box = h('div', { class: 'sheet' }, head, content);
-  const overlay = h('div', { class: 'overlay sheet-overlay', onClick: (e) => e.target === overlay && close() }, box);
+  const overlay = h('div', { class: 'overlay sheet-overlay', onClick: (e) => e.target === overlay && dismiss() }, box);
   // 제목 줄 높이 → 그 아래 검색·도구 줄이 바로 밑에 붙어 고정되도록
   new ResizeObserver(() => box.style.setProperty('--sheet-head-h', head.offsetHeight + 'px')).observe(head);
   document.body.append(overlay);

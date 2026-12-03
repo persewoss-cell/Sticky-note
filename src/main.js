@@ -353,7 +353,7 @@ function renderList(store, session) {
   }
 
   /* 설정 */
-  async function openSettings() {
+  async function openSettings({ closeAfter = false } = {}) {
     const st = s();
     const opt = (label, key, values) => h('label', { class: 'set-row' }, h('span', {}, label),
       h('select', { onChange: (e) => settings.set({ [key]: e.target.value }) },
@@ -382,7 +382,8 @@ function renderList(store, session) {
         h('p', { class: 'muted small' }, '창을 닫아도 작업 표시줄 오른쪽 트레이에서 계속 실행됩니다. 단축키: Ctrl+Alt+N 새 메모'),
       ] : null,
       h('p', { class: 'muted small' }, `스티커 메모 v1.0 · ${store.kind === 'cloud' ? '실시간 동기화 사용 중' : '로컬 저장'}`));
-    const close = sheet('설정', body);
+    // 메모 창에서 바로 연 설정이면 ✕(또는 바깥 클릭)로 닫을 때 목록 창도 같이 사라짐
+    const close = sheet('설정', body, { onDismiss: closeAfter && desktop?.hideList ? () => setTimeout(() => desktop.hideList(), 200) : null });
   }
 
   /* 키보드 (컴퓨터) */
@@ -397,9 +398,9 @@ function renderList(store, session) {
   const fab = isDesktop ? null : h('button', { class: 'fab', title: '새 메모', html: I.plus, onClick: newNote });
   app.replaceChildren(h('div', { class: 'list-view' }, header, selHeader, searchRow, h('main', { class: 'scroll' }, grid)), ...(fab ? [fab] : []));
   draw();
-  if (!window.__settingsHook) window.__settingsHook = desktop?.onOpenSettings?.(() => { document.querySelectorAll('.overlay').forEach((o) => o.remove()); window.__openSettings?.(); }) || true;
+  if (!window.__settingsHook) window.__settingsHook = desktop?.onOpenSettings?.((o) => { document.querySelectorAll('.overlay').forEach((el) => el.remove()); window.__openSettings?.(o); }) || true;
   window.__openSettings = openSettings;
-  if (params.get('settings') === '1') { history.replaceState(null, '', location.pathname); openSettings(); }
+  if (params.get('settings') === '1') { history.replaceState(null, '', location.pathname); openSettings({ closeAfter: true }); }
   if (!isDesktop && location.hash === '#new') { history.replaceState(null, '', location.pathname); newNote(); } // 홈 화면 아이콘 바로가기
 
   store.subscribe((list) => {

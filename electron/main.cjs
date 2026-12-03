@@ -103,7 +103,7 @@ function guardNavigation(win) {
 /* ───────── 노트 목록 창 ───────── */
 let listWin = null;
 function openList(hash = '') {
-  if (listWin && !listWin.isDestroyed()) { if (listWin.isMinimized()) listWin.restore(); listWin.show(); listWin.focus(); return listWin; }
+  if (listWin && !listWin.isDestroyed()) { if (listWin.isMinimized()) listWin.restore(); listWin.show(); listWin.focus(); if (!state.list.open) { state.list.open = true; saveState(); } return listWin; }
   const b = visibleBounds(state.list.bounds) || (() => {
     const wa = screen.getPrimaryDisplay().workArea;
     return { width: 360, height: 620, x: wa.x + wa.width - 400, y: wa.y + 60 };
@@ -180,8 +180,16 @@ ipcMain.on('note:deleted', (_e, id) => {
 ipcMain.on('list:open', (_e, what) => {
   if (what !== 'settings') return openList();
   // 메모 창의 설정 버튼: 목록 창을 앞으로 가져와 설정을 엶 (새로 만든 창이면 주소로 전달)
-  if (listWin && !listWin.isDestroyed()) { openList(); listWin.webContents.send('list:settings'); }
-  else openList('settings=1');
+  // 목록 창이 원래 안 보이던 경우에만, 설정을 닫으면(✕) 목록 창도 같이 사라지게
+  if (listWin && !listWin.isDestroyed()) {
+    const wasShown = listWin.isVisible() && !listWin.isMinimized();
+    openList(); listWin.webContents.send('list:settings', { closeAfter: !wasShown });
+  } else openList('settings=1');
+});
+// 메모 창에서 연 설정을 닫음 → 목록 창을 숨김 (다음에 앱을 켤 때 목록이 다시 뜨지 않도록)
+ipcMain.on('list:hide', () => {
+  if (!listWin || listWin.isDestroyed()) return;
+  listWin.hide(); state.list.open = false; saveState();
 });
 ipcMain.on('window:close', (e) => {
   BrowserWindow.fromWebContents(e.sender)?.close();
@@ -229,7 +237,7 @@ function createTray() {
 }
 
 /* ───────── 시작 ───────── */
-const visibleWindows = () => BrowserWindow.getAllWindows().filter((w) => !w.isDestroyed());
+const visibleWindows = () => BrowserWindow.getAllWindows().filter((w) => !w.isDestroyed() && w.isVisible());
 // ✕로 창을 다 닫은 뒤 다시 켜면: 마지막으로 닫은 창 하나만 (메모 또는 목록)
 function openLastClosed() {
   const last = state.lastClosed;
