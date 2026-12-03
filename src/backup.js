@@ -1,5 +1,5 @@
 // 백업
-//  - 자동: 앱(휴대폰·PC 어느 창이든)이 켜져 있을 때, 마지막 백업이 12시간 넘었으면 백업 → 하루 두 번 꼴
+//  - 자동: 매일 오전 9시·오후 3시 (그 시각에 앱이 꺼져 있었으면 다음에 켤 때 바로)
 //  - 메모마다 최신(latest) + 직전(prev) 2개 보관
 //  - 내용 보호(guard): 메모가 갑자기 비거나 절반 이하로 줄면, 줄기 전 좋은 백업을 따로 지켜 둠
 //  - 바뀌지 않은 메모는 다시 쓰지 않음 (DB 사용량 최소)
@@ -12,7 +12,17 @@ import { newId } from './store.js';
 import { I } from './icons.js';
 import { findDeletions } from './lines.js';
 
-export const BACKUP_EVERY = 12 * 60 * 60 * 1000;
+/** 가장 최근에 지난 백업 시각 (매일 오전 9시·오후 3시, PC 시계 기준). 그 뒤로 백업한 적이 없으면 지금 백업할 차례 */
+export function lastSlot(now = Date.now()) {
+  const d = new Date(now);
+  for (let back = 0; back < 3; back++) {
+    for (const hr of [15, 9]) {
+      const t = new Date(d.getFullYear(), d.getMonth(), d.getDate() - back, hr).getTime();
+      if (t <= now) return t;
+    }
+  }
+  return 0;
+}
 const SLOTS = { latest: '최신', prev: '직전', guard: '줄어들기 전' };
 const textLen = (n) => (n.text || htmlToText(n.html)).replace(/\s/g, '').length + (n.html?.match(/<img/gi)?.length || 0) * 20;
 const snap = (n, at) => ({ noteId: n.id, html: n.html || '', text: n.text || htmlToText(n.html), color: n.color || 'yellow',
@@ -51,7 +61,7 @@ export function startAutoBackup(store) {
   const tick = async () => {
     try {
       const meta = await store.getBackupMeta();
-      if (meta?.lastAt && Date.now() - meta.lastAt < BACKUP_EVERY) return;
+      if (meta?.lastAt && meta.lastAt >= lastSlot()) return; // 이번 차례(9시·15시) 백업은 이미 함
       const held = +localStorage.getItem(LOCK) || 0;
       if (Date.now() - held < 5 * 60 * 1000) return; // 다른 창이 하는 중
       localStorage.setItem(LOCK, String(Date.now()));
@@ -60,7 +70,7 @@ export function startAutoBackup(store) {
     finally { try { localStorage.removeItem(LOCK); } catch {} }
   };
   setTimeout(tick, 15000 + Math.random() * 15000);
-  setInterval(tick, 30 * 60 * 1000);
+  setInterval(tick, 5 * 60 * 1000);
 }
 
 /* ───────── 설정 화면의 백업 칸: 한 줄씩 (아이콘·이름 | 상태 | 버튼) ───────── */
@@ -85,7 +95,7 @@ export function backupSection(store, { onClose } = {}) {
   };
   refresh();
   return h('div', { class: 'bk-card' },
-    bkRow(I.cloud, '서버 백업', [status, h('span', { class: 'bk-sub' }, '하루 두 번 자동')],
+    bkRow(I.cloud, '서버 백업', [status, h('span', { class: 'bk-sub' }, '매일 오전 9시·오후 3시 자동')],
       cloud ? sbtn('지금 백업', (e) => busy(e, async () => {
         try { const r = await runBackup(store); toast(`백업했습니다 (바뀐 메모 ${r.changed}개 / 전체 ${r.total}개)`); refresh(); }
         catch (err) { toast('백업 실패: ' + (err.code === 'permission-denied' ? 'Firebase 보안 규칙을 새로 게시하세요' : err.message), 4000); }
@@ -263,7 +273,7 @@ export function localBackupSection(store) {
   const folder = h('span', { class: 'bk-path' });
   const status = h('span', { class: 'bk-status' });
   const sub = h('span', { class: 'bk-sub' });
-  const auto = h('input', { type: 'checkbox', class: 'switch', title: '하루 두 번 자동 백업', onChange: (e) => { lb.set('enabled', e.target.checked); refresh(); } });
+  const auto = h('input', { type: 'checkbox', class: 'switch', title: '매일 오전 9시·오후 3시 자동 백업', onChange: (e) => { lb.set('enabled', e.target.checked); refresh(); } });
   const pwBtn = sbtn('정하기', null, 'blue');
   let key = null;
   const refresh = async () => {
@@ -278,7 +288,7 @@ export function localBackupSection(store) {
     folder.textContent = c.folder; folder.title = c.folder;
     status.className = 'bk-status' + (c.lastError && k ? ' warn' : '');
     status.textContent = !c.enabled ? '꺼짐' : c.lastError && k ? '실패: ' + c.lastError : c.lastAt ? formatTime(c.lastAt) : '아직 백업 전';
-    sub.textContent = c.lastAt ? `메모 ${c.lastCount ?? '-'}개 · 파일 ${c.files}개 (최근 30개 보관) · 하루 두 번` : '하루 두 번 자동 · 최근 30개 보관';
+    sub.textContent = c.lastAt ? `메모 ${c.lastCount ?? '-'}개 · 파일 ${c.files}개 (최근 30개 보관) · 매일 9시·15시` : '매일 오전 9시·오후 3시 자동 · 최근 30개 보관';
   };
   pwBtn.addEventListener('click', async () => {
     const pw = await promptPassword({ title: key ? '백업 비밀번호 바꾸기' : '백업 비밀번호 정하기', confirm: true, ok: '저장',

@@ -269,7 +269,7 @@ app.whenReady().then(() => {
   createTray();
   setupUpdater();
   setTimeout(maybeAutoBackup, 60 * 1000);           // 켜고 1분 뒤 확인
-  setInterval(maybeAutoBackup, 30 * 60 * 1000);     // 그 뒤 30분마다 확인 (12시간 지났으면 백업)
+  setInterval(maybeAutoBackup, 2 * 60 * 1000);      // 그 뒤 2분마다 확인 (9시·15시가 지났는데 아직이면 백업)
   globalShortcut.register('CommandOrControl+Alt+N', () => openNote(crypto.randomUUID().replace(/-/g, ''), { isNew: true }));
 
   const toRestore = Object.entries(state.notes).filter(([, n]) => n.open).map(([id]) => id);
@@ -294,10 +294,21 @@ async function manualCheck() {
   else if (!r?.isUpdateAvailable) dialog.showMessageBox({ type: 'info', title: '스티커 메모', message: `최신 버전입니다 (v${app.getVersion()}).` });
 }
 /* ───────── PC 백업 (암호화 파일) ─────────
-   - 하루 두 번 자동: 마지막 PC 백업 후 12시간 지나면, 보이지 않는 창이 메모를 모아 비밀번호로 암호화해서 폴더에 저장
+   - 매일 오전 9시·오후 3시 자동 (그때 PC 가 꺼져 있었으면 켠 뒤 바로): 보이지 않는 창이 메모를 모아 비밀번호로 암호화해서 폴더에 저장
    - 백업 비밀번호는 이 PC 의 Windows 계정으로 잠가서 보관 (safeStorage) → 자동 백업이 비밀번호를 다시 묻지 않음
    - 폴더의 백업 파일은 최근 30개만 남김 */
-const LB_EVERY = 12 * 60 * 60 * 1000, LB_KEEP = 30;
+const LB_KEEP = 30;
+/** 가장 최근에 지난 백업 시각 (매일 오전 9시·오후 3시, PC 시계 기준). 그 뒤로 백업한 적이 없으면 지금 백업할 차례 */
+function lastSlot(now = Date.now()) {
+  const d = new Date(now);
+  for (let back = 0; back < 3; back++) {
+    for (const hr of [15, 9]) {
+      const t = new Date(d.getFullYear(), d.getMonth(), d.getDate() - back, hr).getTime();
+      if (t <= now) return t;
+    }
+  }
+  return 0;
+}
 const lbDefaults = () => ({ enabled: true, folder: path.join(app.getPath('documents'), '스티커메모 백업'), lastAt: 0, lastError: '' });
 // 같은 객체를 계속 쓰도록 (새 객체로 바꾸면 다른 곳에서 고친 값이 사라짐)
 const lb = () => (state.localBackup = Object.assign(state.localBackup || {}, { ...lbDefaults(), ...(state.localBackup || {}) }));
@@ -322,9 +333,11 @@ function runBackupWindow() {
 }
 function maybeAutoBackup() {
   const c = lb();
-  if (!c.enabled || Date.now() - (c.lastAt || 0) < LB_EVERY) return;
-  // 이 PC 에 비밀번호가 없어도 계정에 저장된 비밀번호가 있을 수 있으니 가끔(6시간마다) 시도
-  if (!getBackupPassword()) { if (Date.now() - (c.lastTryAt || 0) < 6 * 60 * 60 * 1000) return; c.lastTryAt = Date.now(); saveState(); }
+  if (!c.enabled || (c.lastAt || 0) >= lastSlot()) return;
+  // 실패(인터넷 끊김 등)했으면 20분 뒤 다시, 비밀번호가 이 PC 에 없으면 6시간 뒤 다시
+  const wait = getBackupPassword() ? 20 * 60 * 1000 : 6 * 60 * 60 * 1000;
+  if ((c.lastTryAt || 0) >= lastSlot() && Date.now() - c.lastTryAt < wait) return; // 이번 차례에 이미 시도함
+  c.lastTryAt = Date.now(); saveState();
   runBackupWindow();
 }
 ipcMain.handle('lbackup:get', () => ({ ...lb(), hasPassword: !!getBackupPassword(), files: backupFiles().length, safeStorage: safeStorage.isEncryptionAvailable() }));

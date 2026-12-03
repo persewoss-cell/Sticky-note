@@ -52,11 +52,11 @@ async function boot() {
 }
 
 function start(store, session) {
-  if (params.get('backup') === '1') { // 보이지 않는 창: PC 백업만 하고 닫힘 (Windows 앱이 하루 두 번 띄움)
+  if (params.get('backup') === '1') { // 보이지 않는 창: PC 백업만 하고 닫힘 (Windows 앱이 매일 9시·15시에 띄움)
     runLocalBackup(store).finally(() => setTimeout(() => desktop?.closeWindow(), 500));
     return;
   }
-  if (store.kind === 'cloud') startAutoBackup(store); // 하루 두 번 꼴 자동 백업 (어느 창이든 켜져 있으면)
+  if (store.kind === 'cloud') startAutoBackup(store); // 매일 9시·15시 자동 백업 (어느 창이든 켜져 있으면)
   if (noteParam) return renderNoteWindow(app, store, noteParam, params.get('new') === '1');
   renderList(store, session);
 }
