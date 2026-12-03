@@ -9,6 +9,7 @@ import { h, sanitize, htmlToText, formatTime, toast } from './util.js';
 import { sheet, confirmDialog, promptPassword } from './ui.js';
 import { encryptBackup, decryptBackup, isEncryptedBackup } from './crypto.js';
 import { newId } from './store.js';
+import { I } from './icons.js';
 import { findDeletions } from './lines.js';
 
 export const BACKUP_EVERY = 12 * 60 * 60 * 1000;
@@ -62,32 +63,37 @@ export function startAutoBackup(store) {
   setInterval(tick, 30 * 60 * 1000);
 }
 
-/* ───────── 설정 화면의 '백업' 칸 ───────── */
+/* ───────── 설정 화면의 백업 칸: 한 줄씩 (아이콘·이름 | 상태 | 버튼) ───────── */
+const ICON_BTN = { blue: 'btn-soft-blue', green: 'btn-soft-green', gray: 'btn-soft-gray' };
+const sbtn = (label, onClick, tone = 'gray') => h('button', { class: 'btn btn-soft ' + ICON_BTN[tone], onClick }, label);
+const bkRow = (icon, label, value, ...actions) => h('div', { class: 'bk-row' },
+  h('div', { class: 'bk-label' }, h('span', { class: 'bk-ico', html: icon }), label),
+  h('div', { class: 'bk-value' }, value),
+  actions.flat().filter(Boolean).length ? h('div', { class: 'bk-actions' }, actions) : null);
+const busy = async (e, fn) => { const b = e.currentTarget; b.disabled = true; try { await fn(); } finally { b.disabled = false; } };
+const ymd = (t) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+
 export function backupSection(store, { onClose } = {}) {
   const cloud = typeof store.listBackups === 'function';
-  const status = h('span', { class: 'muted small' }, cloud ? '확인 중...' : '로그인하면 서버 자동 백업이 켜집니다');
+  const status = h('span', { class: 'bk-status' }, cloud ? '확인 중...' : '로그인하면 켜집니다');
   const refresh = async () => {
     if (!cloud) return;
     try {
       const m = await store.getBackupMeta();
-      status.textContent = m?.lastAt ? `마지막 백업: ${formatTime(m.lastAt)} · 메모 ${m.count ?? '-'}개 · 하루 두 번 자동` : '아직 백업 전 (곧 자동으로 시작)';
-    } catch (e) { status.textContent = e.code === 'permission-denied' ? 'Firebase 보안 규칙을 새로 게시해야 백업됩니다' : '백업 정보를 불러오지 못했습니다'; }
+      status.textContent = m?.lastAt ? `${formatTime(m.lastAt)} · 메모 ${m.count ?? '-'}개` : '곧 자동으로 시작';
+    } catch (e) { status.textContent = e.code === 'permission-denied' ? 'Firebase 보안 규칙을 새로 게시해야 합니다' : '정보를 불러오지 못했습니다'; }
   };
   refresh();
-  const btn = (label, onClick, cls = 'btn') => h('button', { class: cls, onClick }, label);
-  return h('div', { class: 'backup-box' },
-    h('div', { class: 'set-row' }, status),
-    h('div', { class: 'backup-btns' },
-      cloud ? btn('지금 백업', async (e) => {
-        e.currentTarget.disabled = true;
+  return h('div', { class: 'bk-card' },
+    bkRow(I.cloud, '서버 백업', [status, h('span', { class: 'bk-sub' }, '하루 두 번 자동')],
+      cloud ? sbtn('지금 백업', (e) => busy(e, async () => {
         try { const r = await runBackup(store); toast(`백업했습니다 (바뀐 메모 ${r.changed}개 / 전체 ${r.total}개)`); refresh(); }
         catch (err) { toast('백업 실패: ' + (err.code === 'permission-denied' ? 'Firebase 보안 규칙을 새로 게시하세요' : err.message), 4000); }
-        e.currentTarget.disabled = false;
-      }) : null,
-      cloud ? btn('백업에서 복원', () => { onClose?.(); openRestore(store); }, 'btn btn-primary') : null),
-    h('div', { class: 'backup-btns' },
-      btn('파일로 내려받기', () => exportFile(store)),
-      btn('파일에서 불러오기', () => importFile(store))));
+      }), 'blue') : null,
+      cloud ? sbtn('복원', () => { onClose?.(); openRestore(store); }, 'green') : null),
+    bkRow(I.file, '백업 파일', h('span', { class: 'bk-sub' }, '암호화 파일로 내려받아 보관'),
+      sbtn('내려받기', () => exportFile(store)),
+      sbtn('불러오기', () => importFile(store))));
 }
 
 /* ───────── 백업에서 복원 ───────── */
@@ -156,7 +162,8 @@ export async function openRestore(store) {
 /* ───────── 파일로 내려받기 / 불러오기 ───────── */
 async function exportFile(store) {
   try {
-    const pw = await promptPassword({ title: '백업 파일 비밀번호', confirm: true, ok: '암호화해서 내려받기',
+    const synced = (await backupPassword(store))?.pw;
+    const pw = synced || await promptPassword({ title: '백업 파일 비밀번호', confirm: true, ok: '암호화해서 내려받기',
       message: '메모에 민감한 내용이 있을 수 있어 파일을 암호화합니다. 이 비밀번호를 알아야 파일을 열 수 있어요. 잊으면 아무도 열 수 없으니 꼭 기억해 두세요.' });
     if (!pw) return;
     const notes = await store.getAllNotes(true);
@@ -171,11 +178,11 @@ async function exportFile(store) {
 }
 
 /** 파일 내용(문자열) → 메모 목록. 암호화된 파일이면 비밀번호를 물음 (PC 에 저장된 백업 비밀번호를 먼저 시도) */
-async function readBackupContent(text) {
+async function readBackupContent(text, store) {
   const data = JSON.parse(text);
   if (!isEncryptedBackup(data)) return data;
-  const saved = await window.desktop?.localBackup?.getPassword?.().catch(() => null);
-  if (saved) { try { return await decryptBackup(data, saved); } catch {} }
+  const k = await backupPassword(store); // 계정에 저장된 백업 비밀번호(지금 것 + 예전 것)를 먼저 시도
+  for (const pw of [k?.pw, ...(k?.old || []).slice().reverse()].filter(Boolean)) { try { return await decryptBackup(data, pw); } catch {} }
   for (;;) {
     const pw = await promptPassword({ title: '백업 파일 비밀번호', message: '이 백업 파일을 만들 때 정한 비밀번호를 입력하세요.' });
     if (!pw) return null;
@@ -203,20 +210,44 @@ function importFile(store) {
   input.addEventListener('change', async () => {
     const f = input.files?.[0]; input.remove();
     if (!f) return;
-    try { const data = await readBackupContent(await f.text()); if (data) await importData(store, data); }
+    try { const data = await readBackupContent(await f.text(), store); if (data) await importData(store, data); }
     catch (e) { toast('불러오기 실패: ' + e.message, 4000); }
   });
   document.body.append(input);
   input.click();
 }
 
+/* ───────── 백업 비밀번호 (계정에 저장 → 같은 계정의 모든 PC·휴대폰이 함께 씀) ───────── */
+/** → { pw, setAt, old, synced } 또는 null */
+export async function backupPassword(store) {
+  const lb = window.desktop?.localBackup;
+  const local = (await lb?.getPassword?.().catch(() => null)) || null;
+  if (store?.getPcBackupKey) {
+    let cloud = null, ok = true;
+    try { cloud = await store.getPcBackupKey(); } catch { ok = false; }
+    if (cloud?.pw) {
+      if (lb && local !== cloud.pw) lb.setPassword(cloud.pw).catch(() => {}); // 이 PC 에도 보관 (인터넷이 끊겨도 자동 백업)
+      return { pw: cloud.pw, setAt: cloud.setAt, old: cloud.old || [], synced: true };
+    }
+    if (ok && local) { // 예전에 이 PC 에서만 정한 비밀번호 → 계정에 올려 다른 PC 와 함께 씀
+      try { await store.setPcBackupKey(local); return { pw: local, setAt: Date.now(), old: [], synced: true }; } catch {}
+    }
+  }
+  return local ? { pw: local, old: [], synced: false } : null;
+}
+async function saveBackupPassword(store, pw) {
+  let saved = false;
+  if (store?.setPcBackupKey) { await store.setPcBackupKey(pw); saved = true; }
+  try { await window.desktop?.localBackup?.setPassword(pw); saved = true; } catch (e) { if (!saved) throw e; }
+}
+
 /* ───────── PC 백업 (Windows 앱) ───────── */
-/** 메모 전체를 PC 백업 비밀번호로 암호화해서 백업 폴더에 저장 */
+/** 메모 전체를 백업 비밀번호로 암호화해서 백업 폴더에 저장 */
 export async function runLocalBackup(store) {
   const lb = window.desktop?.localBackup;
   if (!lb) return { ok: false, error: 'Windows 앱에서만 됩니다' };
   try {
-    const pw = await lb.getPassword();
+    const pw = (await backupPassword(store))?.pw;
     if (!pw) throw new Error('백업 비밀번호를 먼저 정하세요');
     const notes = await store.getAllNotes(true);
     const content = await encryptBackup({ app: 'sticky-note', version: 1, exportedAt: Date.now(), notes }, pw);
@@ -227,46 +258,50 @@ export async function runLocalBackup(store) {
 export function localBackupSection(store) {
   const lb = window.desktop?.localBackup;
   if (!lb) return null; // 예전 Windows 앱(업데이트 전)이나 휴대폰에서는 숨김
-  const status = h('span', { class: 'muted small' }, '확인 중...');
-  const folder = h('span', { class: 'muted small lb-folder' });
-  const auto = h('input', { type: 'checkbox', class: 'switch', onChange: (e) => lb.set('enabled', e.target.checked) });
-  const pwBtn = h('button', { class: 'btn' }, '비밀번호 정하기');
+  const pwState = h('span', { class: 'bk-status' }, '확인 중...');
+  const pwSub = h('span', { class: 'bk-sub' });
+  const folder = h('span', { class: 'bk-path' });
+  const status = h('span', { class: 'bk-status' });
+  const sub = h('span', { class: 'bk-sub' });
+  const auto = h('input', { type: 'checkbox', class: 'switch', title: '하루 두 번 자동 백업', onChange: (e) => { lb.set('enabled', e.target.checked); refresh(); } });
+  const pwBtn = sbtn('정하기', null, 'blue');
+  let key = null;
   const refresh = async () => {
-    const c = await lb.get();
+    const [c, k] = await Promise.all([lb.get(), backupPassword(store)]);
+    key = k;
     auto.checked = c.enabled;
-    pwBtn.textContent = c.hasPassword ? '비밀번호 바꾸기' : '비밀번호 정하기';
-    folder.textContent = '폴더: ' + c.folder;
-    status.textContent = !c.hasPassword ? '백업 비밀번호를 정하면 자동 백업이 시작됩니다'
-      : c.lastError ? '마지막 백업 실패: ' + c.lastError
-      : c.lastAt ? `마지막 PC 백업: ${formatTime(c.lastAt)} · 메모 ${c.lastCount ?? '-'}개 · 파일 ${c.files}개 (최근 30개 보관)` : '아직 PC 백업 전';
+    pwState.className = 'bk-status ' + (k ? 'ok' : 'warn');
+    pwState.textContent = k ? `설정됨${k.setAt ? ` (${ymd(k.setAt)})` : ''}` : '아직 안 정함';
+    pwSub.textContent = k ? (k.synced ? '같은 계정의 모든 PC에 자동 적용' : '이 PC에만 저장됨') : '정하면 자동 백업이 시작됩니다';
+    pwBtn.textContent = k ? '변경' : '정하기';
+    pwBtn.className = 'btn btn-soft ' + (k ? ICON_BTN.gray : ICON_BTN.blue);
+    folder.textContent = c.folder; folder.title = c.folder;
+    status.className = 'bk-status' + (c.lastError && k ? ' warn' : '');
+    status.textContent = !c.enabled ? '꺼짐' : c.lastError && k ? '실패: ' + c.lastError : c.lastAt ? formatTime(c.lastAt) : '아직 백업 전';
+    sub.textContent = c.lastAt ? `메모 ${c.lastCount ?? '-'}개 · 파일 ${c.files}개 (최근 30개 보관) · 하루 두 번` : '하루 두 번 자동 · 최근 30개 보관';
   };
   pwBtn.addEventListener('click', async () => {
-    const c = await lb.get();
-    const pw = await promptPassword({ title: c.hasPassword ? 'PC 백업 비밀번호 바꾸기' : 'PC 백업 비밀번호 정하기', confirm: true, ok: '저장',
-      message: '백업 파일을 이 비밀번호로 암호화합니다. 다른 PC나 휴대폰에서 복원할 때 필요해요. 잊으면 아무도 열 수 없으니 꼭 기억해 두세요.' +
-        (c.hasPassword ? ' (이미 만든 백업 파일은 예전 비밀번호로 열어야 해요)' : '') });
+    const pw = await promptPassword({ title: key ? '백업 비밀번호 바꾸기' : '백업 비밀번호 정하기', confirm: true, ok: '저장',
+      message: '백업 파일을 이 비밀번호로 암호화합니다. 한 번 정하면 같은 계정으로 로그인한 다른 PC에도 자동으로 적용돼요. 잊으면 다른 곳에서 파일을 열 수 없으니 꼭 기억해 두세요.' +
+        (key ? ' (예전 비밀번호로 만든 파일도 이 앱에서는 그대로 열 수 있어요)' : '') });
     if (!pw) return;
-    try { await lb.setPassword(pw); toast('비밀번호를 저장했습니다. 지금 첫 백업을 만듭니다'); const r = await runLocalBackup(store); toast(r.ok ? 'PC에 백업했습니다' : '백업 실패: ' + r.error); }
-    catch (e) { toast('저장 실패: ' + e.message, 4000); }
+    try { await saveBackupPassword(store, pw); toast('비밀번호를 저장했습니다. 지금 백업을 만듭니다'); const r = await runLocalBackup(store); toast(r.ok ? 'PC에 백업했습니다' : '백업 실패: ' + r.error); }
+    catch (e) { toast('저장 실패: ' + (e.code === 'permission-denied' ? 'Firebase 보안 규칙을 확인하세요' : e.message), 4000); }
     refresh();
   });
   refresh();
-  const btn = (label, fn, cls = 'btn') => h('button', { class: cls, onClick: fn }, label);
-  return h('div', { class: 'backup-box' },
-    h('div', { class: 'set-row' }, status),
-    h('label', { class: 'set-row' }, h('span', {}, '하루 두 번 자동으로 PC에 백업'), auto),
-    h('div', { class: 'set-row' }, folder),
-    h('div', { class: 'backup-btns' }, pwBtn,
-      btn('폴더 바꾸기', async () => { if (await lb.chooseFolder()) { toast('백업 폴더를 바꿨습니다'); refresh(); } }),
-      btn('폴더 열기', () => lb.openFolder())),
-    h('div', { class: 'backup-btns' },
-      btn('지금 PC에 백업', async (e) => {
-        e.currentTarget.disabled = true;
+  return h('div', { class: 'bk-card' },
+    bkRow(I.lock, '백업 비밀번호', [pwState, pwSub], pwBtn),
+    bkRow(I.folder, 'PC 백업 폴더', folder,
+      sbtn('바꾸기', async () => { if (await lb.chooseFolder()) { toast('백업 폴더를 바꿨습니다'); refresh(); } }),
+      sbtn('열기', () => lb.openFolder())),
+    bkRow(I.clock, '자동 백업', [status, sub], auto),
+    h('div', { class: 'bk-foot' },
+      sbtn('지금 PC에 백업', (e) => busy(e, async () => {
         const r = await runLocalBackup(store);
-        toast(r.ok ? 'PC에 백업했습니다 (' + r.name + ')' : '백업 실패: ' + r.error, 3500);
-        e.currentTarget.disabled = false; refresh();
-      }),
-      btn('PC 백업에서 복원', () => openLocalRestore(store), 'btn btn-primary')));
+        toast(r.ok ? 'PC에 백업했습니다 (' + r.name + ')' : '백업 실패: ' + r.error, 3500); refresh();
+      }), 'blue'),
+      sbtn('PC 백업에서 복원', () => openLocalRestore(store), 'green')));
 }
 
 async function openLocalRestore(store) {
@@ -279,7 +314,7 @@ async function openLocalRestore(store) {
     files.length ? h('div', { class: 'history-list' }, files.map((f) => h('div', { class: 'history-item' },
       h('div', { class: 'hi-top' }, h('b', {}, formatTime(f.at) + ' 백업'), h('span', { class: 'muted' }, Math.max(1, Math.round(f.size / 1024)) + 'KB')),
       h('div', { class: 'hi-actions' }, h('button', { class: 'btn btn-primary', onClick: async () => {
-        try { const data = await readBackupContent(await lb.read(f.name)); if (data) { close(); await importData(store, data); } }
+        try { const data = await readBackupContent(await lb.read(f.name), store); if (data) { close(); await importData(store, data); } }
         catch (e) { toast('복원 실패: ' + e.message, 4000); }
       } }, '이 백업에서 불러오기')))))
       : h('div', { class: 'empty-state' }, 'PC 백업 파일이 없습니다.'));

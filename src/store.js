@@ -204,6 +204,13 @@ export class CloudStore {
   }
   async getBackupMeta() { return (await this.fs.getDoc(this.fs.doc(this.col.parent, 'meta', 'backup'))).data() || null; }
   setBackupMeta(m) { return this.fs.setDoc(this.fs.doc(this.col.parent, 'meta', 'backup'), m, { merge: true }); }
+  /* PC 백업 비밀번호: users/{uid}/meta/pcbackup = { pw, setAt, old:[예전 비밀번호] } — 같은 계정의 모든 PC 가 함께 씀 */
+  async getPcBackupKey() { return (await this.fs.getDoc(this.fs.doc(this.col.parent, 'meta', 'pcbackup'))).data() || null; }
+  async setPcBackupKey(pw) {
+    const cur = await this.getPcBackupKey().catch(() => null);
+    const old = [...new Set([...(cur?.old || []), ...(cur?.pw && cur.pw !== pw ? [cur.pw] : [])])].filter((p) => p !== pw).slice(-10);
+    await this.fs.setDoc(this.fs.doc(this.col.parent, 'meta', 'pcbackup'), { pw, setAt: Date.now(), old });
+  }
   removeBackups(noteId) {
     ['latest', 'prev', 'guard'].forEach((slot) => this.fs.deleteDoc(this.fs.doc(this.backups, noteId + '~' + slot)).catch(() => {}));
   }

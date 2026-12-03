@@ -398,3 +398,41 @@ body.is-desktop { overflow: hidden; }
 /* 메모 창이 좁아져도 ─ □ ✕ 까지 모든 버튼이 보이도록 버튼 폭을 줄임 */
 .is-desktop .note-titlebar .icon-btn { flex: 0 1 30px; min-width: 18px; overflow: hidden; }
 .is-desktop .note-titlebar .drag { min-width: 4px; }
+
+/* ── 설정의 백업 칸: 한 줄씩 (아이콘·이름 | 상태 | 버튼), 연한 색 버튼 ── */
+.bk-card { background: rgba(127,127,127,.06); border: 1px solid var(--line); border-radius: 12px; padding: 4px 12px; margin-bottom: 6px; }
+.bk-row { display: grid; grid-template-columns: auto 1fr auto; grid-template-areas: "label value actions"; align-items: center; gap: 2px 10px; padding: 9px 0; }
+.bk-label { grid-area: label; } .bk-value { grid-area: value; } .bk-actions { grid-area: actions; }
+/* 좁은 창: 위 줄 = 이름 + 버튼, 아래 줄 = 상태 */
+@media (max-width: 520px) {
+  .bk-row { grid-template-columns: 1fr auto; grid-template-areas: "label actions" "value value"; }
+  .bk-value { padding-left: 22px; }
+}
+.bk-row + .bk-row, .bk-row + .bk-foot { border-top: 1px solid var(--line); }
+.bk-label { display: flex; align-items: center; gap: 6px; font-weight: 600; font-size: 13.5px; min-width: 110px; }
+.bk-ico { display: grid; color: var(--muted); }
+.bk-ico svg { width: 16px; height: 16px; }
+.bk-value { min-width: 0; display: flex; flex-direction: column; gap: 1px; font-size: 13px; }
+.bk-status { color: var(--text); }
+.bk-status.ok { color: #16803c; }
+.bk-status.warn { color: #c2410c; }
+.bk-sub { color: var(--muted); font-size: 11.5px; }
+.bk-path { color: var(--muted); font-size: 12px; word-break: break-all; }
+.bk-actions { display: flex; gap: 6px; margin-left: auto; align-items: center; }
+.bk-foot { display: flex; gap: 6px; padding: 10px 0 8px; }
+.bk-foot .btn { flex: 1; }
+.btn-soft { padding: 6px 12px; font-size: 13px; font-weight: 600; border-radius: 8px; white-space: nowrap; transition: filter .12s; }
+.btn-soft:hover:not(:disabled) { filter: brightness(.95); }
+.btn-soft-blue { background: #e8f0fe; color: #1a56c4; border-color: #c9dafb; }
+.btn-soft-green { background: #e6f6ec; color: #16803c; border-color: #bfe6cc; }
+.btn-soft-gray { background: #f1f2f4; color: #3c4048; border-color: #dcdfe4; }
+:root[data-theme="dark"] .btn-soft-blue { background: #1e2c47; color: #9cc0ff; border-color: #2f4670; }
+:root[data-theme="dark"] .btn-soft-green { background: #19331f; color: #8fdca6; border-color: #2a5234; }
+:root[data-theme="dark"] .btn-soft-gray { background: #30333a; color: #d6d9df; border-color: #444851; }
+:root[data-theme="dark"] .bk-status.ok { color: #6ee7a0; }
+:root[data-theme="dark"] .bk-status.warn { color: #fdba74; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .btn-soft-blue { background: #1e2c47; color: #9cc0ff; border-color: #2f4670; }
+  :root:not([data-theme="light"]) .btn-soft-green { background: #19331f; color: #8fdca6; border-color: #2a5234; }
+  :root:not([data-theme="light"]) .btn-soft-gray { background: #30333a; color: #d6d9df; border-color: #444851; }
+}

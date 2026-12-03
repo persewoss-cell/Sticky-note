@@ -291,7 +291,8 @@ async function manualCheck() {
    - 폴더의 백업 파일은 최근 30개만 남김 */
 const LB_EVERY = 12 * 60 * 60 * 1000, LB_KEEP = 30;
 const lbDefaults = () => ({ enabled: true, folder: path.join(app.getPath('documents'), '스티커메모 백업'), lastAt: 0, lastError: '' });
-const lb = () => (state.localBackup = { ...lbDefaults(), ...(state.localBackup || {}) });
+// 같은 객체를 계속 쓰도록 (새 객체로 바꾸면 다른 곳에서 고친 값이 사라짐)
+const lb = () => (state.localBackup = Object.assign(state.localBackup || {}, { ...lbDefaults(), ...(state.localBackup || {}) }));
 const pwFile = () => path.join(app.getPath('userData'), 'backup-password.bin');
 function getBackupPassword() {
   try { return safeStorage.decryptString(fs.readFileSync(pwFile())); } catch { return null; }
@@ -313,10 +314,12 @@ function runBackupWindow() {
 }
 function maybeAutoBackup() {
   const c = lb();
-  if (!c.enabled || !getBackupPassword() || Date.now() - (c.lastAt || 0) < LB_EVERY) return;
+  if (!c.enabled || Date.now() - (c.lastAt || 0) < LB_EVERY) return;
+  // 이 PC 에 비밀번호가 없어도 계정에 저장된 비밀번호가 있을 수 있으니 가끔(6시간마다) 시도
+  if (!getBackupPassword()) { if (Date.now() - (c.lastTryAt || 0) < 6 * 60 * 60 * 1000) return; c.lastTryAt = Date.now(); saveState(); }
   runBackupWindow();
 }
-ipcMain.handle('lbackup:get', () => ({ ...lb(), hasPassword: !!getBackupPassword(), files: backupFiles().length }));
+ipcMain.handle('lbackup:get', () => ({ ...lb(), hasPassword: !!getBackupPassword(), files: backupFiles().length, safeStorage: safeStorage.isEncryptionAvailable() }));
 ipcMain.handle('lbackup:set', (_e, key, value) => { if (key === 'enabled') { lb().enabled = !!value; saveState(); } });
 ipcMain.handle('lbackup:chooseFolder', async (e) => {
   const r = await dialog.showOpenDialog(BrowserWindow.fromWebContents(e.sender), { title: '백업 파일을 저장할 폴더', defaultPath: lb().folder, properties: ['openDirectory', 'createDirectory'] });
