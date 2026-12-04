@@ -807,8 +807,13 @@ export class Editor {
     const allTodo = blocks.every((b) => b.classList.contains('todo'));
     blocks.forEach((b) => {
       if (allTodo) { b.classList.remove('todo'); delete b.dataset.done; if (!b.className) b.removeAttribute('class'); }
-      else b.classList.add('todo');
+      else {
+        // 체크박스를 달면 글머리 기호(- • ▪ ※)는 뺌. 체크박스 줄에서 글머리를 다시 고르면 둘 다 적용됨
+        if (!b.classList.contains('todo') && b.tagName !== 'LI' && this.lineBullet(b)) this.setLinePrefix(b, '');
+        b.classList.add('todo');
+      }
     });
+    this.hang();
     this.savedRange = document.getSelection().getRangeAt(0).cloneRange();
     this.refreshState();
     this.changed();
