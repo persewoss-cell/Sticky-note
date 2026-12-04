@@ -202,6 +202,9 @@ export class CloudStore {
     void id;
     return this.fs.setDoc(this.fs.doc(this.backups, noteId + '~' + slot), { ...rest, noteId, slot });
   }
+  /* 사용자 설정(모든 기기 공통): users/{uid}/meta/prefs — 예: { bullet: 'dash' } */
+  async getPrefs() { return (await this.fs.getDoc(this.fs.doc(this.col.parent, 'meta', 'prefs'))).data() || {}; }
+  setPrefs(p) { return this.fs.setDoc(this.fs.doc(this.col.parent, 'meta', 'prefs'), p, { merge: true }); }
   async getBackupMeta() { return (await this.fs.getDoc(this.fs.doc(this.col.parent, 'meta', 'backup'))).data() || null; }
   setBackupMeta(m) { return this.fs.setDoc(this.fs.doc(this.col.parent, 'meta', 'backup'), m, { merge: true }); }
   /* PC 백업 비밀번호: users/{uid}/meta/pcbackup = { pw, setAt, old:[예전 비밀번호] } — 같은 계정의 모든 PC 가 함께 씀 */

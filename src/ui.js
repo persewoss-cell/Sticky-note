@@ -25,6 +25,7 @@ export function showMenu(anchor, items, { align = 'right', above = false } = {})
       continue;
     }
     if (it.header) { menu.append(h('div', { class: 'menu-header' }, it.header)); continue; }
+    if (it.raw) { menu.append(it.raw); if (it.menuClass) menu.classList.add(it.menuClass); continue; }
     if (it.swatches) { // 글자색·형광펜 같은 작은 색 동그라미 줄
       menu.append(h('div', { class: 'menu-swatches' }, it.swatches.map((sw) =>
         h('button', {

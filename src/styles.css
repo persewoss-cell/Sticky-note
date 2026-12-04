@@ -442,13 +442,17 @@ ul.b-dash { list-style-type: '-  '; }
 ul.b-dot { list-style-type: '•  '; }
 ul.b-square { list-style-type: '▪  '; }
 ul.b-note { list-style-type: '※ '; }
-ul.b-dash > li::marker, ul.b-dot > li::marker, ul.b-square > li::marker { font-weight: 700; }
+/* 대시는 키보드로 친 '-' 와 같게: 본문과 같은 글씨체·굵기·크기 */
+ul.b-dash > li::marker { font-weight: inherit; font-family: inherit; font-size: inherit; }
+ul.b-dot > li::marker, ul.b-square > li::marker { font-weight: 700; }
 ul.b-note > li::marker { font-size: 1.05em; }
 /* 글머리 버튼 + ▾ */
 .fmt-split { display: inline-flex; align-items: center; flex: none; }
 .fmt-split .fmt-btn[data-key="bullets"] { border-radius: 4px 0 0 4px; }
 .fmt-caret { width: 16px !important; border-radius: 0 4px 4px 0 !important; opacity: .65; }
-.bullet-preview { display: flex; align-items: center; gap: 14px; width: 100%; }
-.bp-name { width: 64px; font-size: 13.5px; }
-.bp-sample { margin: 0; padding-left: 22px; font-size: 13px; line-height: 1.45; color: var(--muted); text-align: left; }
-.menu-item:has(.bullet-preview) { padding: 6px 14px; }
+/* 글머리 모양 고르기: 아이콘 버튼만 가로 한 줄 */
+.menu.menu-compact { min-width: 0; padding: 0; }
+.bullet-row { display: flex; gap: 4px; padding: 6px; }
+.bullet-opt { width: 48px; height: 44px; border: 1px solid transparent; border-radius: 6px; background: none; color: inherit; display: grid; place-items: center; }
+.bullet-opt:hover { background: rgba(127,127,127,.12); }
+.bullet-opt.on { background: rgba(122,15,176,.10); border-color: rgba(122,15,176,.45); }

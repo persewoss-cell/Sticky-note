@@ -20,10 +20,18 @@ export const HIGHLIGHTS = [
   { name: '없음', value: null }, { name: '노랑', value: '#fde047' }, { name: '연두', value: '#a7f3a0' },
   { name: '하늘', value: '#a5d8ff' }, { name: '분홍', value: '#fcc2d7' }, { name: '주황', value: '#ffc078' },
 ];
-// 글머리 모양: [이름표, 메뉴 이름, 기호]. 버튼을 누르면 마지막에 고른 모양 (처음엔 대시)
-const BULLETS = [['dash', '대시', '-'], ['dot', '작은 점', '•'], ['square', '작은 네모', '▪'], ['note', '참고', '※']];
+// 글머리 모양: [이름표, 이름]. 버튼을 누르면 마지막에 고른 모양 (처음엔 대시). 고른 모양은 계정에 저장 → 모든 기기 공통
+const BULLETS = [['dash', '대시 -'], ['dot', '작은 점 •'], ['square', '작은 네모 ▪'], ['note', '참고 ※']];
 const BULLET_KEY = 'sticky.bullet';
 const lastBullet = () => { try { const v = localStorage.getItem(BULLET_KEY); return BULLETS.some(([k]) => k === v) ? v : 'dash'; } catch { return 'dash'; } };
+const BULLET_MARK = {
+  dash: (y) => `<path d="M2.5 ${y}h5" stroke-width="2"/>`,
+  dot: (y) => `<circle cx="5" cy="${y}" r="1.6" fill="currentColor" stroke="none"/>`,
+  square: (y) => `<rect x="3.2" y="${y - 1.8}" width="3.6" height="3.6" fill="currentColor" stroke="none"/>`,
+  note: (y) => `<text x="5" y="${y + 3.2}" font-size="9.5" font-weight="700" text-anchor="middle" fill="currentColor" stroke="none">※</text>`,
+};
+/** 글머리 아이콘: 기호 두 줄 + 줄 (size: 아이콘 크기) */
+const bulletIcon = (k, size = 20) => `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">${BULLET_MARK[k](8)}${BULLET_MARK[k](16)}<path d="M11 8h10.5M11 16h10.5" opacity=".55"/></svg>`;
 const SIZES = [8, 9, 10, 11, 12, 14, 16, 18, 20, 22, 24, 28, 32, 36, 48, 60, 72];
 // 실행 후 정리용 표시값 (브라우저 기본 명령이 만든 표시를 원하는 값으로 바꿈)
 const MARK_COLOR = 'rgb(1, 2, 3)', MARK_FONT = 'sticky-default-font', MARK_SIZE = 'xxx-large';
@@ -164,27 +172,38 @@ export class Editor {
     };
   }
 
-  /** 글머리 버튼 = [마지막 모양 바로 적용] + [▾ 모양 고르기] */
+  /** 글머리 버튼 = [마지막 모양 바로 적용] + [▾ 모양 고르기]. 버튼 아이콘은 마지막에 고른 모양 */
   bulletButton() {
     const main = this.button('bullets');
+    main.innerHTML = bulletIcon(lastBullet());
     const caret = h('button', { class: 'fmt-btn fmt-caret', title: '글머리 모양 고르기', tabindex: -1, 'data-key': 'bulletsMenu',
       html: '<svg viewBox="0 0 10 10" width="10" height="10"><path d="M2 3.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>' });
     caret.addEventListener('mousedown', (e) => e.preventDefault());
     caret.addEventListener('click', () => this.bulletMenu(caret));
+    if (!this.prefsLoaded) { this.prefsLoaded = true; this.loadBulletPref(); }
     return h('span', { class: 'fmt-split' }, main, caret);
   }
+  /** 다른 기기에서 고른 모양 가져오기 */
+  async loadBulletPref() {
+    try {
+      const p = await this.store.getPrefs?.();
+      if (p?.bullet && BULLETS.some(([k]) => k === p.bullet) && p.bullet !== lastBullet()) { localStorage.setItem(BULLET_KEY, p.bullet); this.showBullet(); }
+    } catch {}
+  }
+  showBullet() { this.buttonsByKey('bullets').forEach((b) => { b.innerHTML = bulletIcon(lastBullet()); }); }
+  setBulletPref(style) {
+    try { localStorage.setItem(BULLET_KEY, style); } catch {}
+    this.showBullet();
+    this.store.setPrefs?.({ bullet: style })?.catch?.(() => {});
+  }
   bulletMenu(btn) {
-    const cur = this.currentBullet();
-    const items = BULLETS.map(([key, name, mark]) => ({
-      checked: cur === key,
-      node: h('span', { class: 'bullet-preview' },
-        h('span', { class: 'bp-name' }, name),
-        h('ul', { class: 'bp-sample b-' + key }, h('li', {}, '첫째 줄'), h('li', {}, '둘째 줄'))),
-      onClick: () => this.applyBullet(key),
-      label: mark,
+    const cur = this.currentBullet(), last = lastBullet();
+    const row = h('div', { class: 'bullet-row' }, BULLETS.map(([key, name]) => {
+      const b = h('button', { class: 'bullet-opt' + (key === (cur || last) ? ' on' : ''), title: name, html: bulletIcon(key, 28) });
+      b.addEventListener('click', () => { closeMenu(); this.applyBullet(key, { pick: true }); });
+      return b;
     }));
-    if (cur) items.push('sep', { label: '글머리 없애기', onClick: () => this.exec('insertUnorderedList') });
-    showMenu(btn, items, { align: 'left', above: true });
+    showMenu(btn, [{ raw: row, menuClass: 'menu-compact' }], { align: 'left', above: true });
   }
   /** 선택한 줄(들)의 글머리 목록 */
   listsInSelection() {
@@ -203,10 +222,10 @@ export class Editor {
     if (!u) return null;
     return BULLETS.find(([k]) => u.classList.contains('b-' + k))?.[0] || 'dot';
   }
-  applyBullet(style) {
-    localStorage.setItem(BULLET_KEY, style);
+  applyBullet(style, { pick = false } = {}) {
+    if (style !== lastBullet()) this.setBulletPref(style);
     const lists = this.listsInSelection();
-    if (lists.length && lists.every((u) => u.classList.contains('b-' + style) || (style === 'dot' && !/\bb-/.test(u.className)))) {
+    if (!pick && lists.length && lists.every((u) => u.classList.contains('b-' + style) || (style === 'dot' && !/\bb-/.test(u.className)))) {
       return this.exec('insertUnorderedList'); // 같은 모양을 다시 누르면 글머리 없앰
     }
     if (!lists.length) {
