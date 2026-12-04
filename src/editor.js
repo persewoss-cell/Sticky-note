@@ -31,7 +31,10 @@ const BULLET_MARK = {
   note: (y) => `<text x="5" y="${y + 3.2}" font-size="9.5" font-weight="700" text-anchor="middle" fill="currentColor" stroke="none">※</text>`,
 };
 /** 글머리 아이콘: 기호 두 줄 + 줄 (size: 아이콘 크기) */
-const bulletIcon = (k, size = 20) => `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">${BULLET_MARK[k](8)}${BULLET_MARK[k](16)}<path d="M11 8h10.5M11 16h10.5" opacity=".55"/></svg>`;
+const bulletIcon = (k, size = 20) => `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round">${BULLET_MARK[k](8)}<path d="M11 8h10.5M11 16h10.5" opacity=".55"/></svg>`;
+// 글머리는 줄 맨 앞에 치는 글자 그대로 (키보드로 '- ' 친 것과 똑같음 → 들여쓰기 없음, 내어쓰기는 자동)
+const BULLET_CHAR = { dash: '-', dot: '•', square: '▪', note: '※' };
+const styleOfMarker = (m) => Object.keys(BULLET_CHAR).find((k) => BULLET_CHAR[k] === m) || null;
 const SIZES = [8, 9, 10, 11, 12, 14, 16, 18, 20, 22, 24, 28, 32, 36, 48, 60, 72];
 // 실행 후 정리용 표시값 (브라우저 기본 명령이 만든 표시를 원하는 값으로 바꿈)
 const MARK_COLOR = 'rgb(1, 2, 3)', MARK_FONT = 'sticky-default-font', MARK_SIZE = 'xxx-large';
@@ -205,39 +208,68 @@ export class Editor {
     }));
     showMenu(btn, [{ raw: row, menuClass: 'menu-compact' }], { align: 'left', above: true });
   }
-  /** 선택한 줄(들)의 글머리 목록 */
-  listsInSelection() {
+  /** 선택한(또는 커서가 있는) 줄들 */
+  selectedLines() {
     this.restore();
     const sel = getSelection();
-    if (!sel.rangeCount) return [];
+    if (!sel.rangeCount || !this.body.contains(sel.anchorNode)) return [];
     const r = sel.getRangeAt(0);
-    const out = new Set();
-    const up = (n) => { n = n?.nodeType === 1 ? n : n?.parentElement; return n?.closest?.('ul'); };
-    [up(r.startContainer), up(r.endContainer)].forEach((u) => u && this.body.contains(u) && out.add(u));
-    this.body.querySelectorAll('ul').forEach((u) => { if (r.intersectsNode(u)) out.add(u); });
-    return [...out];
+    let lines = leafBlocks(this.body).filter((b) => r.intersectsNode(b));
+    if (!lines.length) { const b = this.blockAtCaret(); if (b) lines = [b]; }
+    return lines;
+  }
+  /** 줄 맨 앞의 글머리 모양 (없으면 null) */
+  lineBullet(b) {
+    if (b.tagName === 'LI') { const u = b.closest('ul'); return u ? BULLETS.find(([k]) => u.classList.contains('b-' + k))?.[0] || 'dot' : null; }
+    const mk = markerOf(blockText(b));
+    return mk ? styleOfMarker(mk.marker) : null;
   }
   currentBullet() {
-    const u = this.listsInSelection()[0];
-    if (!u) return null;
-    return BULLETS.find(([k]) => u.classList.contains('b-' + k))?.[0] || 'dot';
+    const b = this.selectedLines()[0];
+    return b ? this.lineBullet(b) : null;
+  }
+  /** 줄 맨 앞 글머리 글자를 바꾸거나(prefix) 없앰('') */
+  setLinePrefix(b, prefix) {
+    const mk = markerOf(blockText(b));
+    const walker = document.createTreeWalker(b, NodeFilter.SHOW_TEXT);
+    const first = walker.nextNode();
+    if (mk && first) {
+      // 기호 + 띄어쓰기 부분을 지움 (대개 첫 글자 덩어리 안에 있음)
+      let left = mk.length, n = first;
+      while (n && left > 0) { const k = Math.min(left, n.length); n.replaceData(0, k, ''); left -= k; n = left > 0 ? walker.nextNode() : n; }
+      if (prefix) first.replaceData(0, 0, prefix);
+    } else if (prefix) {
+      if (first) first.replaceData(0, 0, prefix);
+      else {
+        const t = document.createTextNode(prefix);
+        b.insertBefore(t, b.firstChild);
+        const sel = getSelection(), r = document.createRange();
+        r.setStart(t, prefix.length); r.collapse(true); sel.removeAllRanges(); sel.addRange(r);
+      }
+    }
   }
   applyBullet(style, { pick = false } = {}) {
     if (style !== lastBullet()) this.setBulletPref(style);
-    const lists = this.listsInSelection();
-    if (!pick && lists.length && lists.every((u) => u.classList.contains('b-' + style) || (style === 'dot' && !/\bb-/.test(u.className)))) {
-      return this.exec('insertUnorderedList'); // 같은 모양을 다시 누르면 글머리 없앰
-    }
-    if (!lists.length) {
-      this.restore();
+    let lines = this.selectedLines();
+    if (!lines.length) return;
+    // 예전 방식(목록 ul)으로 만든 줄은 먼저 일반 줄로 풀어서 글자 기호로 바꿈
+    if (lines.some((b) => b.tagName === 'LI')) {
+      const keep = lines.map((b) => this.lineBullet(b));
       document.execCommand('insertUnorderedList');
+      lines = this.selectedLines();
+      if (!pick && keep.every((k) => k === style)) { this.afterBullet(); return; }
+    } else if (!pick && lines.every((b) => this.lineBullet(b) === style || (lines.length > 1 && !blockText(b).trim()))) {
+      lines.forEach((b) => this.lineBullet(b) && this.setLinePrefix(b, '')); // 같은 모양을 다시 누르면 없앰
+      this.afterBullet(); return;
     }
-    for (const u of this.listsInSelection()) {
-      BULLETS.forEach(([k]) => u.classList.remove('b-' + k));
-      u.classList.add('b-' + style);
+    const prefix = BULLET_CHAR[style] + ' ';
+    for (const b of lines) {
+      if (lines.length > 1 && !blockText(b).trim()) continue; // 여러 줄 중 빈 줄은 건너뜀
+      this.setLinePrefix(b, prefix);
     }
-    this.cleanup(); this.refreshState(); this.changed();
+    this.afterBullet();
   }
+  afterBullet() { this.cleanup(); this.hang(); this.refreshState(); this.changed(); }
 
   button(key, a = this.actions()[key]) {
     const btn = h('button', { class: 'fmt-btn', title: a.title, html: a.icon, 'data-key': key, tabindex: -1 });
@@ -727,7 +759,9 @@ export class Editor {
     const col = this.currentColor();
     (this.colorButtons || []).forEach((b) => b.style.setProperty('--tc', col || 'currentColor'));
     this.buttonsByKey('todo').forEach((b) => b.classList.toggle('active', !!this.blockAtCaret()?.classList.contains('todo')));
-    const inList = !!this.anchorEl()?.closest?.('ul');
+    // 줄이 '- ' '• ' 등으로 시작하면(직접 쳤어도) 글머리 버튼이 눌린 상태
+    const blk = this.blockAtCaret();
+    const inList = !!(blk && this.body.contains(blk) && this.lineBullet(blk));
     this.buttonsByKey('bullets').forEach((b) => b.classList.toggle('active', inList));
   }
   buttonsByKey(k) { return [...this.toolbar.querySelectorAll(`[data-key="${k}"]`), ...this.floatBar.querySelectorAll(`[data-key="${k}"]`)]; }

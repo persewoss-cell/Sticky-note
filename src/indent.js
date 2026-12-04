@@ -2,7 +2,7 @@
 // 다음 줄로 넘어간 글자가 기호 뒤 첫 글자에 맞춰 정렬되도록 (화면에만 적용, 메모 내용은 그대로)
 import { leafBlocks, blockText } from './lines.js';
 
-const BULLET = '[-•·*→※]';
+const BULLET = '[-•·*→※▪]';
 const NUMBER = '\\d{1,3}[.)]|\\(\\d{1,3}\\)|[①-⑳]';
 export const MARKER_RE = new RegExp(`^\\s*(${BULLET}|${NUMBER})[ \\u00a0]`);
 
