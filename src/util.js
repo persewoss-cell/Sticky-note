@@ -36,7 +36,7 @@ DOMPurify.addHook('uponSanitizeAttribute', (node, data) => {
     data.attrValue = filterStyle(data.attrValue);
     if (!data.attrValue) data.keepAttr = false;
   } else if (data.attrName === 'class') {
-    data.attrValue = data.attrValue.split(/\s+/).filter((c) => c === 'todo').join(' '); // 체크박스 줄만 허용
+    data.attrValue = data.attrValue.split(/\s+/).filter((c) => c === 'todo' || /^b-(dash|dot|square|note)$/.test(c)).join(' '); // 체크박스 줄, 글머리 모양만 허용
     if (!data.attrValue) data.keepAttr = false;
   }
 });

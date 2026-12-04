@@ -20,6 +20,10 @@ export const HIGHLIGHTS = [
   { name: '없음', value: null }, { name: '노랑', value: '#fde047' }, { name: '연두', value: '#a7f3a0' },
   { name: '하늘', value: '#a5d8ff' }, { name: '분홍', value: '#fcc2d7' }, { name: '주황', value: '#ffc078' },
 ];
+// 글머리 모양: [이름표, 메뉴 이름, 기호]. 버튼을 누르면 마지막에 고른 모양 (처음엔 대시)
+const BULLETS = [['dash', '대시', '-'], ['dot', '작은 점', '•'], ['square', '작은 네모', '▪'], ['note', '참고', '※']];
+const BULLET_KEY = 'sticky.bullet';
+const lastBullet = () => { try { const v = localStorage.getItem(BULLET_KEY); return BULLETS.some(([k]) => k === v) ? v : 'dash'; } catch { return 'dash'; } };
 const SIZES = [8, 9, 10, 11, 12, 14, 16, 18, 20, 22, 24, 28, 32, 36, 48, 60, 72];
 // 실행 후 정리용 표시값 (브라우저 기본 명령이 만든 표시를 원하는 값으로 바꿈)
 const MARK_COLOR = 'rgb(1, 2, 3)', MARK_FONT = 'sticky-default-font', MARK_SIZE = 'xxx-large';
@@ -151,13 +155,69 @@ export class Editor {
       italic: { icon: I.italic, title: '기울임꼴 (Ctrl+I)', cmd: 'italic' },
       underline: { icon: I.underline, title: '밑줄 (Ctrl+U)', cmd: 'underline' },
       strike: { icon: I.strike, title: '취소선 (Ctrl+T)', cmd: 'strikeThrough' },
-      bullets: { icon: I.bullets, title: '글머리 기호 (Ctrl+Shift+L)', cmd: 'insertUnorderedList' },
+      bullets: { icon: I.bullets, title: '글머리 기호 (Ctrl+Shift+L)', run: () => this.applyBullet(lastBullet()) },
       todo: { icon: I.checkbox, title: '체크박스 (Ctrl+Shift+C)', run: () => this.toggleTodo() },
       clear: { icon: I.clearFormat, title: '서식 지우기', run: () => this.clearFormat() },
       font: { icon: I.font, title: '글씨체', run: (btn) => this.fontMenu(btn) },
       color: { icon: I.textColor, title: '글자 색 · 형광펜', run: (btn) => this.colorMenu(btn) },
       image: { icon: I.image, title: '사진 추가', run: () => this.fileInput.click() },
     };
+  }
+
+  /** 글머리 버튼 = [마지막 모양 바로 적용] + [▾ 모양 고르기] */
+  bulletButton() {
+    const main = this.button('bullets');
+    const caret = h('button', { class: 'fmt-btn fmt-caret', title: '글머리 모양 고르기', tabindex: -1, 'data-key': 'bulletsMenu',
+      html: '<svg viewBox="0 0 10 10" width="10" height="10"><path d="M2 3.5l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>' });
+    caret.addEventListener('mousedown', (e) => e.preventDefault());
+    caret.addEventListener('click', () => this.bulletMenu(caret));
+    return h('span', { class: 'fmt-split' }, main, caret);
+  }
+  bulletMenu(btn) {
+    const cur = this.currentBullet();
+    const items = BULLETS.map(([key, name, mark]) => ({
+      checked: cur === key,
+      node: h('span', { class: 'bullet-preview' },
+        h('span', { class: 'bp-name' }, name),
+        h('ul', { class: 'bp-sample b-' + key }, h('li', {}, '첫째 줄'), h('li', {}, '둘째 줄'))),
+      onClick: () => this.applyBullet(key),
+      label: mark,
+    }));
+    if (cur) items.push('sep', { label: '글머리 없애기', onClick: () => this.exec('insertUnorderedList') });
+    showMenu(btn, items, { align: 'left', above: true });
+  }
+  /** 선택한 줄(들)의 글머리 목록 */
+  listsInSelection() {
+    this.restore();
+    const sel = getSelection();
+    if (!sel.rangeCount) return [];
+    const r = sel.getRangeAt(0);
+    const out = new Set();
+    const up = (n) => { n = n?.nodeType === 1 ? n : n?.parentElement; return n?.closest?.('ul'); };
+    [up(r.startContainer), up(r.endContainer)].forEach((u) => u && this.body.contains(u) && out.add(u));
+    this.body.querySelectorAll('ul').forEach((u) => { if (r.intersectsNode(u)) out.add(u); });
+    return [...out];
+  }
+  currentBullet() {
+    const u = this.listsInSelection()[0];
+    if (!u) return null;
+    return BULLETS.find(([k]) => u.classList.contains('b-' + k))?.[0] || 'dot';
+  }
+  applyBullet(style) {
+    localStorage.setItem(BULLET_KEY, style);
+    const lists = this.listsInSelection();
+    if (lists.length && lists.every((u) => u.classList.contains('b-' + style) || (style === 'dot' && !/\bb-/.test(u.className)))) {
+      return this.exec('insertUnorderedList'); // 같은 모양을 다시 누르면 글머리 없앰
+    }
+    if (!lists.length) {
+      this.restore();
+      document.execCommand('insertUnorderedList');
+    }
+    for (const u of this.listsInSelection()) {
+      BULLETS.forEach(([k]) => u.classList.remove('b-' + k));
+      u.classList.add('b-' + style);
+    }
+    this.cleanup(); this.refreshState(); this.changed();
   }
 
   button(key, a = this.actions()[key]) {
@@ -201,7 +261,7 @@ export class Editor {
     const bar = h('div', { class: 'format-bar' },
       this.button('bold'), this.button('italic'), this.button('underline'), this.button('strike'), sep(),
       this.button('color'), this.button('font'), this.sizeControl(), sep(),
-      this.button('todo'), this.button('bullets'), this.button('clear'), sep(),
+      this.button('todo'), this.bulletButton(), this.button('clear'), sep(),
       this.button('image'),
       this.fileInput);
     // 마우스 휠로도 좌우 스크롤
@@ -225,7 +285,7 @@ export class Editor {
         g(this.button('bold'), this.button('italic'), this.button('underline'), this.button('strike'))),
       h('div', { class: 'fb-row' },
         g(this.button('color'), this.button('font'), this.sizeControl()),
-        g(this.button('todo'), this.button('bullets'), this.button('clear'))));
+        g(this.button('todo'), this.bulletButton(), this.button('clear'))));
     bar.addEventListener('mousedown', (e) => { if (e.target.tagName !== 'INPUT') e.preventDefault(); });
     return bar;
   }
@@ -648,6 +708,8 @@ export class Editor {
     const col = this.currentColor();
     (this.colorButtons || []).forEach((b) => b.style.setProperty('--tc', col || 'currentColor'));
     this.buttonsByKey('todo').forEach((b) => b.classList.toggle('active', !!this.blockAtCaret()?.classList.contains('todo')));
+    const inList = !!this.anchorEl()?.closest?.('ul');
+    this.buttonsByKey('bullets').forEach((b) => b.classList.toggle('active', inList));
   }
   buttonsByKey(k) { return [...this.toolbar.querySelectorAll(`[data-key="${k}"]`), ...this.floatBar.querySelectorAll(`[data-key="${k}"]`)]; }
 
@@ -716,7 +778,7 @@ export class Editor {
     // 모양 복사 (한글과 같은 Alt+C): 커서만 두면 서식 복사, 글자를 선택하고 누르면 적용
     if (e.altKey && !mod && !e.shiftKey && e.code === 'KeyC') { e.preventDefault(); return this.formatPainter(); }
     if (mod && !e.shiftKey && k === 't') { e.preventDefault(); this.exec('strikeThrough'); }
-    else if (mod && e.shiftKey && k === 'l') { e.preventDefault(); this.exec('insertUnorderedList'); }
+    else if (mod && e.shiftKey && k === 'l') { e.preventDefault(); this.applyBullet(lastBullet()); }
     else if (mod && e.shiftKey && k === 'c') { e.preventDefault(); this.toggleTodo(); }
     else if (mod && (e.key === ']' || e.key === '>' || e.key === '.')) { e.preventDefault(); this.sizeStep(1); }
     else if (mod && (e.key === '[' || e.key === '<' || e.key === ',')) { e.preventDefault(); this.sizeStep(-1); }

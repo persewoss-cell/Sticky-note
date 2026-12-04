@@ -436,3 +436,19 @@ body.is-desktop { overflow: hidden; }
   :root:not([data-theme="light"]) .btn-soft-green { background: #19331f; color: #8fdca6; border-color: #2a5234; }
   :root:not([data-theme="light"]) .btn-soft-gray { background: #30333a; color: #d6d9df; border-color: #444851; }
 }
+
+/* ── 글머리 모양 (대시·작은 점·작은 네모·참고) ── */
+ul.b-dash { list-style-type: '-  '; }
+ul.b-dot { list-style-type: '•  '; }
+ul.b-square { list-style-type: '▪  '; }
+ul.b-note { list-style-type: '※ '; }
+ul.b-dash > li::marker, ul.b-dot > li::marker, ul.b-square > li::marker { font-weight: 700; }
+ul.b-note > li::marker { font-size: 1.05em; }
+/* 글머리 버튼 + ▾ */
+.fmt-split { display: inline-flex; align-items: center; flex: none; }
+.fmt-split .fmt-btn[data-key="bullets"] { border-radius: 4px 0 0 4px; }
+.fmt-caret { width: 16px !important; border-radius: 0 4px 4px 0 !important; opacity: .65; }
+.bullet-preview { display: flex; align-items: center; gap: 14px; width: 100%; }
+.bp-name { width: 64px; font-size: 13.5px; }
+.bp-sample { margin: 0; padding-left: 22px; font-size: 13px; line-height: 1.45; color: var(--muted); text-align: left; }
+.menu-item:has(.bullet-preview) { padding: 6px 14px; }
