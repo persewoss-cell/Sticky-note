@@ -155,7 +155,7 @@ export async function openRestore(store) {
         g.list.map((b) => h('div', { class: 'backup-slot' },
           h('div', { class: 'hi-top' }, h('span', { class: 'hi-tag' }, SLOTS[b.slot] || b.slot), h('span', { class: 'muted' }, `${formatDateTime(b.at)} 백업`),
             cur && !cur.deletedAt && b.html === cur.html ? h('span', { class: 'muted' }, '· 지금과 같음') : null),
-          h('div', { class: 'del-view backup-preview', html: sanitize(b.html) || '<span class="muted">빈 내용</span>' }),
+          previewOf(b),
           h('div', { class: 'hi-actions' },
             h('button', { class: 'btn', onClick: () => restoreNew(b) }, '새 메모로 복원'),
             h('button', { class: 'btn btn-primary', onClick: () => restoreOver(b) }, cur ? '이 메모에 덮어쓰기' : '원래 메모로 되살리기')))));
@@ -215,6 +215,26 @@ async function importData(store, data) {
   toast(`메모 ${toAdd.length}개를 불러왔습니다`);
 }
 
+// 미리보기: 내용 전체를 보여주고, 글자를 골라 복사할 수 있게 (오른쪽 버튼 → 복사 / 이 메모 전체 복사)
+async function copyText(t) {
+  try { await navigator.clipboard.writeText(t); } catch { document.execCommand('copy'); }
+  toast('복사했습니다', 1500);
+}
+export function previewOf(n) {
+  const el = h('div', { class: 'del-view backup-preview bk-full', html: sanitize(n.html || '') || '<span class="muted">빈 내용</span>' });
+  el.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    const sel = window.getSelection();
+    const picked = sel && !sel.isCollapsed && el.contains(sel.anchorNode) ? sel.toString() : '';
+    showMenu({ x: e.clientX, y: e.clientY }, [
+      ...(picked ? [{ label: '복사', onClick: () => copyText(picked) }] : []),
+      { label: '이 메모 전체 선택', onClick: () => { const r = document.createRange(); r.selectNodeContents(el); sel.removeAllRanges(); sel.addRange(r); } },
+      { label: '이 메모 전체 복사', onClick: () => copyText(htmlToText(n.html || '') || n.text || '') },
+    ], { align: 'left' });
+  });
+  return el;
+}
+
 /** 백업 내용 보기 (읽기 전용): 메모 목록 + 미리보기 + 검색. 메모 하나만 골라 새 메모로 복원할 수도 있음 */
 async function viewBackup(store, data, label) {
   if (data?.app !== 'sticky-note' || !Array.isArray(data.notes)) throw new Error('스티커 메모 백업 파일이 아닙니다');
@@ -226,25 +246,6 @@ async function viewBackup(store, data, label) {
   const search = h('input', { type: 'search', class: 'search-input', placeholder: '백업 안에서 검색...' });
   const listBox = h('div');
   const live = notes.filter((n) => !n.deletedAt).length;
-  // 미리보기: 내용 전체를 보여주고, 글자를 골라 복사할 수 있게 (오른쪽 버튼 → 복사 / 이 메모 전체 복사)
-  const copyText = async (t) => {
-    try { await navigator.clipboard.writeText(t); } catch { document.execCommand('copy'); }
-    toast('복사했습니다', 1500);
-  };
-  const previewOf = (n) => {
-    const el = h('div', { class: 'del-view backup-preview bk-full', html: sanitize(n.html || '') || '<span class="muted">빈 내용</span>' });
-    el.addEventListener('contextmenu', (e) => {
-      e.preventDefault();
-      const sel = window.getSelection();
-      const picked = sel && !sel.isCollapsed && el.contains(sel.anchorNode) ? sel.toString() : '';
-      showMenu({ x: e.clientX, y: e.clientY }, [
-        ...(picked ? [{ label: '복사', onClick: () => copyText(picked) }] : []),
-        { label: '이 메모 전체 선택', onClick: () => { const r = document.createRange(); r.selectNodeContents(el); sel.removeAllRanges(); sel.addRange(r); } },
-        { label: '이 메모 전체 복사', onClick: () => copyText(htmlToText(n.html || '') || n.text || '') },
-      ], { align: 'left' });
-    });
-    return el;
-  };
   const draw = () => {
     const q = search.value.trim().toLowerCase();
     const shown = q ? notes.filter((n) => (n.text || htmlToText(n.html || '')).toLowerCase().includes(q)) : notes;
