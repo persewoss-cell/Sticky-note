@@ -69,6 +69,17 @@ export function formatTime(ms) {
   return d.toLocaleDateString('ko-KR');
 }
 
+/** 날짜 + 시간 (백업 목록용): 오늘 오후 3:00 / 12월 6일 (토) 오전 9:00 / 2025. 12. 6. 오후 3:00 */
+export function formatDateTime(ms) {
+  const d = new Date(ms), now = new Date();
+  const t = d.toLocaleTimeString('ko-KR', { hour: 'numeric', minute: '2-digit' });
+  const y = new Date(now); y.setDate(now.getDate() - 1);
+  if (d.toDateString() === now.toDateString()) return '오늘 ' + t;
+  if (d.toDateString() === y.toDateString()) return '어제 ' + t;
+  const day = `${d.getMonth() + 1}월 ${d.getDate()}일 (${'일월화수목금토'[d.getDay()]})`;
+  return (d.getFullYear() !== now.getFullYear() ? d.getFullYear() + '년 ' : '') + day + ' ' + t;
+}
+
 // 사진은 Firestore 문서(최대 1MB) 안에 들어가도록 줄여서 저장
 export function compressImage(file, maxSide = 1280, quality = 0.75) {
   return new Promise((resolve, reject) => {
