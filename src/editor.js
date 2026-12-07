@@ -2,6 +2,7 @@
 //  - 하단 서식 막대 (한 줄, 좁으면 좌우 스크롤)
 //  - 글자를 드래그하면 뜨는 보조 창 (아이콘만, 좁으면 두 줄)
 //  - 글씨체 / 크기(pt) / 글자색·형광펜 / 체크박스 줄
+import { pending } from './pending.js';
 import { I } from './icons.js';
 import { h, sanitize, htmlToText, compressImage, debounce, toast } from './util.js';
 import { showMenu, closeMenu } from './ui.js';
@@ -401,11 +402,24 @@ export class Editor {
     ensureFontsIn(html);
     // 이미 알고 있는 버전보다 예전 알림이면 무시
     if (note.rev != null && this.baseRev != null && note.rev < this.baseRev && this.lastSaved !== null) return;
+    if (this.lastSaved === null && this.store.kind === 'cloud') {
+      // 지난번에 인터넷 문제로 서버에 못 보낸 내용이 이 기기에 남아 있으면 → 화면에 합쳐서 보여주고 다시 저장
+      const m = pending.mergeInto(this.id, html);
+      if (m != null) {
+        this.body.innerHTML = m;
+        this.lastSaved = html; this.syncedHtml = html; this.baseRev = note.rev || 0;
+        try { this.history.loaded(html); } catch {}
+        this.updateEmpty(); this.hangSoon();
+        this.dirty = true; this.save();
+        toast('아직 서버에 저장되지 않았던 내용을 이어서 저장합니다', 3000);
+        return;
+      }
+    }
     if (html === this.lastSaved || html === this.currentHtml()) {
       this.lastSaved = html; this.remoteHtml = null; this.syncedHtml = html; this.baseRev = note.rev || 0;
       this.history.loaded(this.lastSaved); return;
     }
-    if ((this.dirty || this.inflight > 0) && this.lastSaved !== null) {
+    if ((this.dirty || this.inflight > 0 || (this.store.kind === 'cloud' && pending.get(this.id))) && this.lastSaved !== null) {
       // 이 화면에서 고치는 중에 다른 기기 내용이 들어옴 → 둘을 합침 (어느 쪽 내용도 잃지 않음)
       try {
         this.history.beforeRemote();
@@ -419,7 +433,7 @@ export class Editor {
         this.remoteHtml = null;
         this.history.remoteUpdate(this.currentHtml());
         this.updateEmpty(); this.hangSoon();
-        this.save(); // dirty 유지 → 합친 내용 저장
+        this.dirty = true; this.save(); // 합친 내용 저장
       } catch (e) { console.error(e); this.remoteHtml = html; }
       return;
     }
@@ -507,12 +521,9 @@ export class Editor {
     try { this.protectShrink(prev, html); } catch (e) { console.error(e); }
     this.lastSaved = html;
     try { this.history.noteEdit(prev); } catch (e) { console.error(e); }
-    if (!this.store.saveNote || this.unloading) { // 창을 닫는 순간 등: 기다릴 수 없으면 보통 저장
-      this.baseRev = (this.baseRev || 0) + 1;
-      this.store.update(this.id, { html, text: htmlToText(html), rev: this.baseRev });
-      this.syncedHtml = html;
-      return;
-    }
+    if (!this.store.saveNote) { this.store.update(this.id, { html, text: htmlToText(html) }); return; }
+    // 서버에 확실히 들어가기 전까지 이 기기에 먼저 보관 (창·앱을 닫거나 인터넷이 끊겨도 내용이 남음)
+    if (this.store.kind === 'cloud') pending.put(this.id, { html, base: this.syncedHtml ?? '', baseRev: this.baseRev || 0 });
     this.commitChain = (this.commitChain || Promise.resolve()).then(() => this.commit()).catch((e) => console.error(e));
   }
   // 서버에 저장: 내가 기준으로 삼은 버전(syncedHtml, baseRev)과 지금 내용을 보냄 → 그사이 바뀌었으면 합쳐짐
@@ -521,9 +532,18 @@ export class Editor {
     const html = this.lastSaved;
     this.inflight = (this.inflight || 0) + 1;
     let r;
-    try { r = await this.store.saveNote(this.id, html, this.syncedHtml ?? html, this.baseRev || 0); }
+    try { r = await this.store.saveNote(this.id, html, this.syncedHtml ?? '', this.baseRev || 0); }
+    catch (e) {
+      // 인터넷이 끊겼거나 너무 느림 → 내용은 이 기기에 보관됨. 잠시 뒤 다시 보냄 (닫혀도 다른 창·다음 실행에서 보냄)
+      console.warn('저장 대기', e?.code || e?.message);
+      if (!Editor.warned) { Editor.warned = true; toast('인터넷 연결이 불안정해 이 기기에 임시 보관했습니다. 연결되면 자동으로 저장됩니다', 4500); }
+      clearTimeout(this.retryTimer);
+      if (!this.destroyed) this.retryTimer = setTimeout(() => { if (!this.destroyed && pending.get(this.id)) this.commitChain = this.commitChain.then(() => this.commit()).catch(() => {}); }, 15_000);
+      return;
+    }
     finally { this.inflight--; }
-    if (r.missing) return;
+    if (r.missing) { pending.drop(this.id); return; }
+    pending.done(this.id, html);
     this.baseRev = r.rev;
     this.syncedHtml = r.html;
     if (r.merged && !this.destroyed) {

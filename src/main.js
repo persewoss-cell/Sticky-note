@@ -1,3 +1,4 @@
+import { startPendingSync } from './pending.js';
 import './styles.css';
 import { LocalStore, CloudStore, cloudConfigured, initFirebase, newId } from './store.js';
 import { h, sanitize, formatTime, applyNoteColor, applyTheme, settings, toast, cleanupEmptyNote } from './util.js';
@@ -56,6 +57,7 @@ function start(store, session) {
     runLocalBackup(store).finally(() => setTimeout(() => desktop?.closeWindow(), 500));
     return;
   }
+  startPendingSync(store); // 인터넷 문제로 못 보낸 메모 내용을 연결되면 자동으로 보냄
   if (store.kind === 'cloud') startAutoBackup(store); // 매일 9시·15시 자동 백업 (어느 창이든 켜져 있으면)
   if (noteParam) return renderNoteWindow(app, store, noteParam, params.get('new') === '1');
   renderList(store, session);

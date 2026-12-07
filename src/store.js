@@ -167,24 +167,23 @@ export class CloudStore {
     return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
   }
   /** 버전 확인 저장 (트랜잭션): 그사이 다른 기기가 저장했으면 최신 내용과 합쳐서 저장 → 옛 내용이 새 내용을 덮어쓰지 못함.
-   *  인터넷이 끊겨 트랜잭션을 못 쓰면 보통 저장(기기에 보관했다가 연결되면 전송) */
+   *  인터넷이 끊기거나 너무 느리면 실패로 끝냄 → 내용은 이 기기(pending.js)에 남아 있다가 연결되면 다시 보냄.
+   *  (무조건 덮어쓰는 저장은 하지 않음: 오래된 화면의 내용이 다른 기기의 새 내용을 지울 수 있기 때문) */
   async saveNote(id, html, baseHtml, baseRev) {
     const { runTransaction, doc } = this.fs;
     const ref = doc(this.col, id);
-    try {
-      return await runTransaction(this.col.firestore, async (tx) => {
-        const snap = await tx.get(ref);
-        if (!snap.exists()) return { missing: true };
-        const cur = snap.data(); const curRev = cur.rev || 0;
-        const out = curRev !== baseRev && cur.html !== baseHtml ? merge3(baseHtml, html, cur.html) : html;
-        tx.update(ref, { html: out, text: htmlToText(out), updatedAt: Date.now(), rev: curRev + 1 });
-        return { rev: curRev + 1, html: out, merged: out !== html };
-      }, { maxAttempts: 5 });
-    } catch (e) {
-      console.warn('버전 확인 저장 실패 → 보통 저장', e?.code || e?.message);
-      this.update(id, { html, text: htmlToText(html), rev: (baseRev || 0) + 1 });
-      return { rev: (baseRev || 0) + 1, html, offline: true };
-    }
+    const tx = runTransaction(this.col.firestore, async (t) => {
+      const snap = await t.get(ref);
+      if (!snap.exists()) return { missing: true };
+      const cur = snap.data(); const curRev = cur.rev || 0;
+      const out = curRev !== baseRev && cur.html !== baseHtml ? merge3(baseHtml, html, cur.html) : html;
+      t.update(ref, { html: out, text: htmlToText(out), updatedAt: Date.now(), rev: curRev + 1 });
+      return { rev: curRev + 1, html: out, merged: out !== html };
+    }, { maxAttempts: 5 });
+    let timer;
+    const timeout = new Promise((_, rej) => { timer = setTimeout(() => rej(new Error('timeout')), 20_000); });
+    try { return await Promise.race([tx, timeout]); }
+    finally { clearTimeout(timer); tx.catch(() => {}); }
   }
 
   /* 백업: users/{uid}/backups/{메모id~latest|prev|guard}, 마지막 백업: users/{uid}/meta/backup */
