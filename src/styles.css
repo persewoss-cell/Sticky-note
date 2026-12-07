@@ -458,3 +458,4 @@ ul.b-note > li::marker { font-size: 1.05em; }
 .bullet-opt.on { background: rgba(122,15,176,.10); border-color: rgba(122,15,176,.45); }
 .bk-color { flex: none; width: 12px; height: 12px; border-radius: 3px; border: 1px solid rgba(0,0,0,.15); }
 .bk-view-foot { position: sticky; bottom: 0; padding: 10px 0 4px; background: var(--surface, var(--bg)); justify-content: flex-end; }
+.backup-preview.bk-full { max-height: none; overflow: visible; user-select: text; -webkit-user-select: text; cursor: text; }

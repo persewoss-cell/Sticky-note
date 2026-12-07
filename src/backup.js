@@ -6,7 +6,7 @@
 //  - 영구 삭제한 메모의 백업은 store.remove 에서 함께 삭제
 //  - 파일로 내려받기 / 불러오기 (서버와 별도로 PC에 보관)
 import { h, sanitize, htmlToText, formatTime, toast, colorOf } from './util.js';
-import { sheet, confirmDialog, promptPassword } from './ui.js';
+import { sheet, confirmDialog, promptPassword, showMenu } from './ui.js';
 import { encryptBackup, decryptBackup, isEncryptedBackup } from './crypto.js';
 import { newId } from './store.js';
 import { I } from './icons.js';
@@ -226,6 +226,25 @@ async function viewBackup(store, data, label) {
   const search = h('input', { type: 'search', class: 'search-input', placeholder: '백업 안에서 검색...' });
   const listBox = h('div');
   const live = notes.filter((n) => !n.deletedAt).length;
+  // 미리보기: 내용 전체를 보여주고, 글자를 골라 복사할 수 있게 (오른쪽 버튼 → 복사 / 이 메모 전체 복사)
+  const copyText = async (t) => {
+    try { await navigator.clipboard.writeText(t); } catch { document.execCommand('copy'); }
+    toast('복사했습니다', 1500);
+  };
+  const previewOf = (n) => {
+    const el = h('div', { class: 'del-view backup-preview bk-full', html: sanitize(n.html || '') || '<span class="muted">빈 내용</span>' });
+    el.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      const sel = window.getSelection();
+      const picked = sel && !sel.isCollapsed && el.contains(sel.anchorNode) ? sel.toString() : '';
+      showMenu({ x: e.clientX, y: e.clientY }, [
+        ...(picked ? [{ label: '복사', onClick: () => copyText(picked) }] : []),
+        { label: '이 메모 전체 선택', onClick: () => { const r = document.createRange(); r.selectNodeContents(el); sel.removeAllRanges(); sel.addRange(r); } },
+        { label: '이 메모 전체 복사', onClick: () => copyText(htmlToText(n.html || '') || n.text || '') },
+      ], { align: 'left' });
+    });
+    return el;
+  };
   const draw = () => {
     const q = search.value.trim().toLowerCase();
     const shown = q ? notes.filter((n) => (n.text || htmlToText(n.html || '')).toLowerCase().includes(q)) : notes;
@@ -239,7 +258,7 @@ async function viewBackup(store, data, label) {
           n.deletedAt ? h('span', { class: 'hi-tag' }, '휴지통') : null,
           h('span', { class: 'hi-tag' + (state === '지금과 같음' ? ' muted' : '') }, state)),
         h('div', { class: 'muted small' }, n.updatedAt ? formatTime(n.updatedAt) + ' 수정' : ''),
-        h('div', { class: 'del-view backup-preview', html: sanitize(n.html || '') || '<span class="muted">빈 내용</span>' }),
+        previewOf(n),
         h('div', { class: 'hi-actions' }, h('button', { class: 'btn', onClick: async () => {
           await store.create(newId(), { html: sanitize(n.html || ''), text: n.text || htmlToText(n.html || ''), color: n.color || 'yellow', pinned: false });
           toast('이 메모를 새 메모로 만들었습니다');
