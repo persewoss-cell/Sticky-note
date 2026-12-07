@@ -5,7 +5,7 @@
 //  - 바뀌지 않은 메모는 다시 쓰지 않음 (DB 사용량 최소)
 //  - 영구 삭제한 메모의 백업은 store.remove 에서 함께 삭제
 //  - 파일로 내려받기 / 불러오기 (서버와 별도로 PC에 보관)
-import { h, sanitize, htmlToText, formatTime, toast } from './util.js';
+import { h, sanitize, htmlToText, formatTime, toast, colorOf } from './util.js';
 import { sheet, confirmDialog, promptPassword } from './ui.js';
 import { encryptBackup, decryptBackup, isEncryptedBackup } from './crypto.js';
 import { newId } from './store.js';
@@ -215,12 +215,52 @@ async function importData(store, data) {
   toast(`메모 ${toAdd.length}개를 불러왔습니다`);
 }
 
+/** 백업 내용 보기 (읽기 전용): 메모 목록 + 미리보기 + 검색. 메모 하나만 골라 새 메모로 복원할 수도 있음 */
+async function viewBackup(store, data, label) {
+  if (data?.app !== 'sticky-note' || !Array.isArray(data.notes)) throw new Error('스티커 메모 백업 파일이 아닙니다');
+  const existing = new Map((await store.getAllNotes(true)).map((n) => [n.id, n]));
+  const notes = data.notes.slice().sort((a, b) => (!!a.deletedAt - !!b.deletedAt) || ((b.updatedAt || 0) - (a.updatedAt || 0)));
+  const title = (n) => (htmlToText(n.html || '').split('\n').find((l) => l.trim()) || '(빈 메모)').slice(0, 40);
+  const box = h('div', { class: 'history' });
+  const close = sheet(label || '백업 내용', box);
+  const search = h('input', { type: 'search', class: 'search-input', placeholder: '백업 안에서 검색...' });
+  const listBox = h('div');
+  const live = notes.filter((n) => !n.deletedAt).length;
+  const draw = () => {
+    const q = search.value.trim().toLowerCase();
+    const shown = q ? notes.filter((n) => (n.text || htmlToText(n.html || '')).toLowerCase().includes(q)) : notes;
+    listBox.replaceChildren(shown.length ? h('div', { class: 'history-list' }, shown.map((n) => {
+      const cur = existing.get(n.id);
+      const state = !cur || cur.deletedAt ? '지금 없는 메모' : cur.html === n.html ? '지금과 같음' : '지금과 다름';
+      return h('div', { class: 'history-item' },
+        h('div', { class: 'hi-top' },
+          h('span', { class: 'bk-color', style: `background: ${colorOf(n.color).swatch}` }),
+          h('b', {}, title(n)),
+          n.deletedAt ? h('span', { class: 'hi-tag' }, '휴지통') : null,
+          h('span', { class: 'hi-tag' + (state === '지금과 같음' ? ' muted' : '') }, state)),
+        h('div', { class: 'muted small' }, n.updatedAt ? formatTime(n.updatedAt) + ' 수정' : ''),
+        h('div', { class: 'del-view backup-preview', html: sanitize(n.html || '') || '<span class="muted">빈 내용</span>' }),
+        h('div', { class: 'hi-actions' }, h('button', { class: 'btn', onClick: async () => {
+          await store.create(newId(), { html: sanitize(n.html || ''), text: n.text || htmlToText(n.html || ''), color: n.color || 'yellow', pinned: false });
+          toast('이 메모를 새 메모로 만들었습니다');
+        } }, '새 메모로 복원')));
+    })) : h('div', { class: 'empty-state' }, q ? '검색 결과가 없습니다.' : '이 백업에는 메모가 없습니다.'));
+  };
+  search.addEventListener('input', draw);
+  box.replaceChildren(
+    h('div', { class: 'search-row open history-search' }, search),
+    h('p', { class: 'muted small history-info' }, `${data.exportedAt ? formatTime(data.exportedAt) + ' 백업 · ' : ''}메모 ${live}개${notes.length > live ? ` (+ 휴지통 ${notes.length - live}개)` : ''}`),
+    listBox,
+    h('div', { class: 'hi-actions bk-view-foot' }, h('button', { class: 'btn btn-primary', onClick: async () => { close(); try { await importData(store, data); } catch (e) { toast('복원 실패: ' + e.message, 4000); } } }, '이 백업 전체 불러오기')));
+  draw();
+}
+
 function importFile(store) {
   const input = h('input', { type: 'file', accept: '.stbak,.json,application/json', hidden: true });
   input.addEventListener('change', async () => {
     const f = input.files?.[0]; input.remove();
     if (!f) return;
-    try { const data = await readBackupContent(await f.text(), store); if (data) await importData(store, data); }
+    try { const data = await readBackupContent(await f.text(), store); if (data) await viewBackup(store, data, f.name); }
     catch (e) { toast('불러오기 실패: ' + e.message, 4000); }
   });
   document.body.append(input);
@@ -323,7 +363,10 @@ async function openLocalRestore(store) {
     h('p', { class: 'muted small history-info' }, '백업 파일을 고르면 지금 메모는 그대로 두고, 없거나 내용이 다른 메모만 새로 추가합니다.'),
     files.length ? h('div', { class: 'history-list' }, files.map((f) => h('div', { class: 'history-item' },
       h('div', { class: 'hi-top' }, h('b', {}, formatTime(f.at) + ' 백업'), h('span', { class: 'muted' }, Math.max(1, Math.round(f.size / 1024)) + 'KB')),
-      h('div', { class: 'hi-actions' }, h('button', { class: 'btn btn-primary', onClick: async () => {
+      h('div', { class: 'hi-actions' }, h('button', { class: 'btn btn-soft btn-soft-gray', onClick: async () => {
+        try { const data = await readBackupContent(await lb.read(f.name), store); if (data) await viewBackup(store, data, formatTime(f.at) + ' 백업 내용'); }
+        catch (e) { toast('열기 실패: ' + e.message, 4000); }
+      } }, '내용 보기'), h('button', { class: 'btn btn-primary', onClick: async () => {
         try { const data = await readBackupContent(await lb.read(f.name), store); if (data) { close(); await importData(store, data); } }
         catch (e) { toast('복원 실패: ' + e.message, 4000); }
       } }, '이 백업에서 불러오기')))))
