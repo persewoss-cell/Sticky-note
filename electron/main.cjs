@@ -20,6 +20,13 @@ protocol.registerSchemesAsPrivileged([
 if (!app.requestSingleInstanceLock()) { app.quit(); }
 app.setAppUserModelId('app.stickynote.sync');
 
+// 예상 못 한 오류가 나도 오류 창을 띄우지 않음 (PC 를 끌 때 오류 창이 종료를 막지 않도록) → 파일에만 기록
+function logError(kind, e) {
+  try { fs.appendFileSync(path.join(app.getPath('userData'), 'error.log'), `[${new Date().toISOString()}] ${kind}: ${e?.stack || e}\n`); } catch {}
+}
+process.on('uncaughtException', (e) => logError('uncaughtException', e));
+process.on('unhandledRejection', (e) => logError('unhandledRejection', e));
+
 /* ───────── 상태 저장 (창 위치, 열린 메모, 설정) ───────── */
 const STATE_FILE = () => path.join(app.getPath('userData'), 'window-state.json');
 let state = { list: { bounds: null }, notes: {}, settings: { alwaysOnTop: false, launchAtStartup: true } };
@@ -128,7 +135,7 @@ function openList(hash = '') {
 
 /* ───────── 메모 창 ───────── */
 const noteWins = new Map();
-let quitting = false;
+let quitting = false, sessionEnding = false;
 
 function openNote(id, { isNew = false, near = null, focus = true } = {}) {
   const existing = noteWins.get(id);
@@ -231,7 +238,7 @@ function createTray() {
     { type: 'separator' },
     { label: `업데이트 확인 (현재 v${app.getVersion()})`, click: manualCheck },
     { type: 'separator' },
-    { label: '종료', click: () => { quitting = true; app.quit(); } },
+    { label: '종료', click: () => quitFromTray() },
   ]));
   tray.on('click', () => openList());
 }
@@ -249,8 +256,8 @@ app.on('second-instance', () => (visibleWindows().length ? openList() : openLast
 app.on('before-quit', () => { quitting = true; });
 // Windows 를 끄거나 로그아웃할 때도 '종료 중'으로 처리 → 열려 있던 메모를 그대로 기억
 function watchSessionEnd(win) {
-  win.on('query-session-end', () => { quitting = true; flushState(); });
-  win.on('session-end', () => { quitting = true; flushState(); });
+  win.on('query-session-end', () => { quitting = true; sessionEnding = true; flushState(); });
+  win.on('session-end', () => { quitting = true; sessionEnding = true; flushState(); });
 }
 function flushState() { clearTimeout(saveTimer); try { fs.writeFileSync(STATE_FILE(), JSON.stringify(state, null, 1)); } catch {} }
 app.on('window-all-closed', () => { /* 트레이에 계속 상주 (종료는 트레이 메뉴에서) */ });
@@ -377,12 +384,19 @@ ipcMain.handle('lbackup:read', (_e, name) => {
 /* ───────── 자동 업데이트 (GitHub 릴리스) ─────────
    켤 때와 6시간마다 새 버전 확인 → 있으면 물어봄 → [업데이트] 누르면 내려받아 설치 후 다시 켜짐
    (열려 있던 메모는 종료 직전 상태 그대로 다시 열림). [나중에] 누르면 조용히 받아 두었다가 다음 종료 때 설치 */
-let updater = null, asked = false, installNow = false;
+let updater = null, asked = false, installNow = false, readyToInstall = false;
+// 트레이 [종료]: 내려받아 둔 업데이트가 있으면 이때 설치 (PC 를 끌 때는 설치하지 않음 → 설치 창이 종료를 막지 않도록)
+function quitFromTray() {
+  quitting = true; flushState();
+  if (updater && readyToInstall && !sessionEnding) { setImmediate(() => updater.quitAndInstall(true, false)); return; }
+  app.quit();
+}
 function setupUpdater() {
   if (!app.isPackaged) return;
   try { ({ autoUpdater: updater } = require('electron-updater')); } catch (e) { console.error(e); return; }
   updater.autoDownload = false;
-  updater.autoInstallOnAppQuit = true;
+  // PC 를 끄면서 앱이 닫힐 때 설치 프로그램이 돌면, 그 창이 Windows 종료를 막거나 오류를 띄울 수 있음 → 끔
+  updater.autoInstallOnAppQuit = false;
   const allWins = () => BrowserWindow.getAllWindows().filter((w) => !w.isDestroyed());
   updater.on('update-available', async (info) => {
     if (asked) return;
@@ -394,7 +408,7 @@ function setupUpdater() {
     const opts = {
       type: 'info', title: '스티커 메모 업데이트', buttons: ['업데이트', '나중에'], defaultId: 0, cancelId: 1, noLink: true,
       message: `새 버전(${info.version})이 있습니다. 지금 업데이트할까요?`,
-      detail: '내려받은 뒤 자동으로 설치하고 다시 켜집니다. 열려 있던 메모는 그대로 다시 열립니다.\n[나중에]를 누르면 다음에 앱을 종료할 때 설치됩니다.',
+      detail: '내려받은 뒤 자동으로 설치하고 다시 켜집니다. 열려 있던 메모는 그대로 다시 열립니다.\n[나중에]를 누르면 트레이에서 [종료]할 때 설치되고, 그 전에 PC 를 끄면 다음에 켤 때 다시 물어봅니다.',
     };
     const { response } = await (parent ? dialog.showMessageBox(parent, opts) : dialog.showMessageBox(opts));
     if (parent && !parent.isDestroyed()) parent.setAlwaysOnTop(!!wasTop);
@@ -408,7 +422,8 @@ function setupUpdater() {
   });
   updater.on('update-downloaded', () => {
     allWins().forEach((w) => w.setProgressBar(-1));
-    if (!installNow) { tray?.setToolTip('스티커 메모 — 다음 종료 때 업데이트가 설치됩니다'); return; }
+    readyToInstall = true;
+    if (!installNow) { tray?.setToolTip('스티커 메모 — 트레이에서 [종료]하거나 다음에 켤 때 업데이트가 설치됩니다'); return; }
     quitting = true; flushState(); // 열려 있던 창 기억
     setImmediate(() => updater.quitAndInstall(true, true));
   });

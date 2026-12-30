@@ -477,7 +477,13 @@ function watchForUpdates() {
   const mine = document.querySelector('script[type="module"][src*="assets/index-"]')?.getAttribute('src');
   if (!mine || location.protocol !== 'https:') return; // 개발 모드·내장 버전에서는 사용 안 함
   let pending = false;
-  const idle = () => document.hidden || !document.hasFocus();
+  // 앱을 켜거나(휴대폰에서 다시 열거나) 한 뒤 아직 아무것도 누르지 않았으면 → 새 버전으로 바로 바꿈
+  // (휴대폰은 앱을 닫아도 예전 화면이 메모리에 남아 있다가 그대로 다시 보이는 경우가 있음)
+  let touched = false;
+  const touch = () => { touched = true; };
+  window.addEventListener('pointerdown', touch, true);
+  window.addEventListener('keydown', touch, true);
+  const idle = () => document.hidden || !document.hasFocus() || !touched;
   const apply = () => { if (pending && idle()) location.reload(); };
   async function check() {
     if (pending || !navigator.onLine) return apply();
@@ -489,8 +495,13 @@ function watchForUpdates() {
     apply();
   }
   setInterval(check, 5 * 60 * 1000); // 5분마다 새 버전 확인
-  setTimeout(check, 20 * 1000);
-  document.addEventListener('visibilitychange', () => (document.hidden ? apply() : check()));
+  setTimeout(check, 1500);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) return apply();
+    touched = false; // 다시 연 직후: 누르기 전이면 새 버전으로
+    check();
+  });
+  window.addEventListener('pageshow', (e) => { if (e.persisted) { touched = false; check(); } });
   window.addEventListener('blur', () => setTimeout(apply, 1500));
   window.addEventListener('focus', check);
 }
